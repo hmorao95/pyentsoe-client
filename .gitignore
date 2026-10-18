@@ -1,0 +1,17 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.cache/
+
+# Never commit secrets. The ENTSO-E token lives only in the environment.
+.env
+.env.*
+*.token
+entsoe_token*

@@ -1,0 +1,45 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pyentsoe"
+version = "0.1.0"
+description = "A small Python client for the ENTSO-E Transparency Platform (day-ahead prices by bidding zone)."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "Hugo Morão" }]
+keywords = ["entsoe", "transparency", "electricity", "day-ahead", "prices", "europe", "api"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "License :: OSI Approved :: MIT License",
+    "Topic :: Scientific/Engineering",
+    "Intended Audience :: Science/Research",
+]
+dependencies = ["pandas>=1.5"]
+
+[dependency-groups]
+dev = [
+    "pandas-stubs>=2.0",
+    "pytest>=7",
+    "ruff>=0.6",
+    "ty>=0.0.1a1",
+]
+
+[project.urls]
+Homepage = "https://github.com/hmorao95/pyentsoe"
+Issues = "https://github.com/hmorao95/pyentsoe/issues"
+
+[tool.setuptools.packages.find]
+include = ["pyentsoe*"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
