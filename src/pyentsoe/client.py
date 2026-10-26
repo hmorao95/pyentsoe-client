@@ -1,0 +1,341 @@
+"""
+A small client for the ENTSO-E Transparency Platform REST API.
+
+The API (``https://web-api.tp.entsoe.eu/api``) needs a free personal token.
+Register on the Transparency Platform, then ask for "Restful API access" by email
+to ``transparency@entsoe.eu``. The token is read from the ``ENTSOE_API_TOKEN``
+environment variable or passed to :class:`EntsoeClient`. It is sent as a query
+parameter, so this module redacts it from every error message and never writes
+it to disk (cache files are keyed by query, not by token).
+"""
+
+from __future__ import annotations
+
+import itertools
+import os
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+import pandas as pd
+
+from pyentsoe.areas import DE_LU_SPLIT, lookup
+from pyentsoe.exceptions import (
+    EntsoeAuthError,
+    EntsoeError,
+    EntsoeHTTPError,
+    NoMatchingDataError,
+)
+from pyentsoe.parse import parse_prices, raise_for_acknowledgement
+
+DEFAULT_BASE_URL = "https://web-api.tp.entsoe.eu/api"
+TOKEN_ENV = "ENTSOE_API_TOKEN"  # ruff: ignore[hardcoded-password-string] - the variable name, not a token
+_RETRY_CODES = (429, 500, 502, 503, 504)
+_HTTP_BAD_REQUEST = 400
+_HTTP_UNAUTHORIZED = 401
+
+
+def _utc(value: str | pd.Timestamp) -> pd.Timestamp:
+    """
+    Return a timestamp in UTC; naive input is read as UTC.
+
+    Args:
+        value (str | pd.Timestamp): A date, date-time or timestamp.
+
+    Returns:
+        pd.Timestamp: The same instant, timezone-aware in UTC.
+    """
+    stamp = pd.Timestamp(value)
+    return stamp.tz_localize("UTC") if stamp.tzinfo is None else stamp.tz_convert("UTC")
+
+
+def _api_time(stamp: pd.Timestamp) -> str:
+    """
+    Format a timestamp the way the API's ``periodStart``/``periodEnd`` expect.
+
+    Args:
+        stamp (pd.Timestamp): A UTC timestamp.
+
+    Returns:
+        str: The timestamp as ``yyyyMMddHHmm``.
+    """
+    return stamp.strftime("%Y%m%d%H%M")
+
+
+def year_chunks(
+    start: pd.Timestamp, end: pd.Timestamp
+) -> list[tuple[pd.Timestamp, pd.Timestamp]]:
+    """
+    Split [start, end) at UTC new years; the API serves at most one year per call.
+
+    Args:
+        start (pd.Timestamp): Start of the range (UTC, inclusive).
+        end (pd.Timestamp): End of the range (UTC, exclusive).
+
+    Returns:
+        list[tuple[pd.Timestamp, pd.Timestamp]]: Consecutive ``(start, end)`` pairs
+        that cover the range.
+    """
+    edges = [start]
+    year = start.year + 1
+    while (boundary := pd.Timestamp(f"{year}-01-01", tz="UTC")) < end:
+        edges.append(boundary)
+        year += 1
+    edges.append(end)
+    return list(itertools.pairwise(edges))
+
+
+class EntsoeClient:
+    """
+    Client for the ENTSO-E Transparency Platform.
+
+    Every request goes through :meth:`raw`, which adds the token, reads and
+    writes the optional cache, and retries transient failures.
+    """
+
+    def __init__(  # ruff: ignore[too-many-arguments] - networking settings are keyword-only knobs
+        self,
+        token: str | None = None,
+        *,
+        base_url: str = DEFAULT_BASE_URL,
+        cache_dir: str | Path | None = None,
+        timeout: float = 120,
+        max_retries: int = 3,
+        retry_backoff: float = 2.0,
+        throttle: float = 0.2,
+    ) -> None:
+        """
+        Create a client.
+
+        Args:
+            token (str | None): The API token. If omitted, ``ENTSOE_API_TOKEN`` is
+                used. A missing token is an error only when a request is made.
+            base_url (str): API root (``http`` or ``https``), overridable for
+                testing.
+            cache_dir (str | Path | None): If given, raw XML responses are cached
+                there, one file per area and chunk.
+            timeout (float): Seconds to wait for one response.
+            max_retries (int): Retries for HTTP 429, 5xx and network errors.
+            retry_backoff (float): Base of the exponential backoff, in seconds.
+            throttle (float): Pause after each request, in seconds. The API
+                allows 400 requests a minute; the default stays below that.
+
+        Raises:
+            ValueError: If ``base_url`` is not an ``http`` or ``https`` URL.
+        """
+        self._token = token or os.environ.get(TOKEN_ENV)
+        self.base_url = base_url.rstrip("/")
+        if urllib.parse.urlsplit(self.base_url).scheme not in {"http", "https"}:
+            msg = f"base_url must be an http(s) URL, got {base_url!r}"
+            raise ValueError(msg)
+        self.cache_dir = Path(cache_dir).expanduser() if cache_dir else None
+        if self.cache_dir:
+            self.cache_dir.mkdir(parents=True, exist_ok=True)
+        self.timeout = timeout
+        self.max_retries = max_retries
+        self.retry_backoff = retry_backoff
+        self.throttle = throttle
+
+    def __repr__(self) -> str:
+        """
+        Describe the client without revealing the token.
+
+        Returns:
+            str: The base URL and whether a token is set.
+        """
+        state = "set" if self._token else "missing"
+        return f"EntsoeClient(base_url={self.base_url!r}, token={state})"
+
+    # -- low level ---------------------------------------------------------
+    def _redact(self, text: str) -> str:
+        """
+        Replace the token in a message with ``***``.
+
+        Args:
+            text (str): A message that may contain the request URL.
+
+        Returns:
+            str: The message without the token.
+        """
+        return text.replace(self._token, "***") if self._token else text
+
+    def raw(self, params: dict[str, str], *, cache_key: str | None = None) -> bytes:
+        """
+        GET the API with ``params`` (token added here) and return the XML bytes.
+
+        Args:
+            params (dict[str, str]): Query parameters other than the token.
+            cache_key (str | None): File stem for the cache; no caching if omitted.
+
+        Returns:
+            bytes: The response body.
+
+        Raises:
+            EntsoeAuthError: If no token is set.
+        """
+        if not self._token:
+            msg = (
+                f"No ENTSO-E token. Pass token=... or set the {TOKEN_ENV} environment "
+                "variable (ask transparency@entsoe.eu for Restful API access)."
+            )
+            raise EntsoeAuthError(msg)
+        cache_file = None
+        if self.cache_dir and cache_key:
+            cache_file = self.cache_dir / f"{cache_key}.xml"
+            if cache_file.exists():
+                return cache_file.read_bytes()
+        query = urllib.parse.urlencode({"securityToken": self._token, **params})
+        # __init__ allows only http(s) base URLs.
+        request = urllib.request.Request(f"{self.base_url}?{query}")  # ruff: ignore[suspicious-url-open-usage]
+        payload = self._fetch(request)
+        if cache_file is not None:
+            cache_file.write_bytes(payload)
+        return payload
+
+    def _backoff(self, attempt: int) -> None:
+        """
+        Sleep before retry number ``attempt + 1``.
+
+        Args:
+            attempt (int): The zero-based attempt that just failed.
+        """
+        time.sleep(self.retry_backoff**attempt)
+
+    def _fetch(self, request: urllib.request.Request) -> bytes:
+        """
+        Send a request, retrying HTTP 429, 5xx and network errors.
+
+        Args:
+            request (urllib.request.Request): The prepared GET request.
+
+        Returns:
+            bytes: The response body.
+
+        Raises:
+            EntsoeAuthError: On HTTP 401.
+            EntsoeHTTPError: On an HTTP error that retries did not fix.
+            EntsoeError: On a network error that retries did not fix; the
+                message has the token removed.
+        """
+        last: Exception | None = None
+        for attempt in range(self.max_retries + 1):
+            try:
+                with urllib.request.urlopen(  # ruff: ignore[suspicious-url-open-usage] - __init__ allows only http(s)
+                    request, timeout=self.timeout
+                ) as response:
+                    payload: bytes = response.read()
+            except urllib.error.HTTPError as exc:
+                body = exc.read()
+                if exc.code == _HTTP_UNAUTHORIZED:
+                    msg = "ENTSO-E rejected the token (HTTP 401)."
+                    raise EntsoeAuthError(msg) from None
+                if exc.code == _HTTP_BAD_REQUEST and body:
+                    raise_for_acknowledgement(body)
+                if exc.code in _RETRY_CODES and attempt < self.max_retries:
+                    self._backoff(attempt)
+                    last = exc
+                    continue
+                msg = f"ENTSO-E returned HTTP {exc.code}"
+                raise EntsoeHTTPError(msg) from None
+            except urllib.error.URLError as exc:
+                if attempt < self.max_retries:
+                    self._backoff(attempt)
+                    last = exc
+                    continue
+                msg = self._redact(f"ENTSO-E request failed: {exc.reason}")
+                raise EntsoeError(msg) from None
+            if self.throttle:
+                time.sleep(self.throttle)
+            return payload
+        msg = self._redact(f"ENTSO-E request failed after retries: {last}")
+        raise EntsoeError(msg)
+
+    # -- day-ahead prices --------------------------------------------------
+    def day_ahead_prices(
+        self,
+        area: str,
+        start: str | pd.Timestamp,
+        end: str | pd.Timestamp,
+        *,
+        tz: str | None = None,
+    ) -> pd.Series:
+        """
+        Return day-ahead prices (EUR/MWh) for one bidding zone over [start, end).
+
+        Long ranges are split into yearly calls. Resolution follows the market:
+        hourly until the 2025 switch to 15-minute products, 15-minute after.
+        Chunks with no data are skipped.
+
+        Args:
+            area (str): A zone name from :data:`pyentsoe.AREAS` or an EIC code.
+            start (str | pd.Timestamp): Start of the range (naive means UTC).
+            end (str | pd.Timestamp): End of the range, exclusive.
+            tz (str | None): Time zone of the returned index. UTC if omitted;
+                ``"local"`` uses the zone's own time.
+
+        Returns:
+            pd.Series: Prices named ``price`` with a ``time`` index.
+
+        Raises:
+            ValueError: If ``end`` is not after ``start``.
+            NoMatchingDataError: If every chunk is empty.
+        """
+        info = lookup(area)
+        lo, hi = _utc(start), _utc(end)
+        if hi <= lo:
+            msg = "end must be after start"
+            raise ValueError(msg)
+        parts: list[pd.Series] = []
+        for chunk_lo, chunk_hi in year_chunks(lo, hi):
+            params = {
+                "documentType": "A44",
+                "in_Domain": info.code,
+                "out_Domain": info.code,
+                "periodStart": _api_time(chunk_lo),
+                "periodEnd": _api_time(chunk_hi),
+            }
+            key = f"A44_{info.code}_{_api_time(chunk_lo)}_{_api_time(chunk_hi)}"
+            try:
+                parts.append(parse_prices(self.raw(params, cache_key=key)))
+            except NoMatchingDataError:
+                continue
+        if not parts:
+            msg = f"No day-ahead prices for {area} in [{lo}, {hi})."
+            raise NoMatchingDataError(msg)
+        prices: pd.Series = pd.concat(parts).sort_index()
+        prices = prices[~prices.index.duplicated(keep="first")]
+        prices = prices[(prices.index >= lo) & (prices.index < hi)]
+        prices.attrs["area"] = area
+        if tz:
+            prices = prices.tz_convert(info.tz if tz == "local" else tz)
+        return prices
+
+    def day_ahead_prices_spliced(
+        self, start: str | pd.Timestamp, end: str | pd.Timestamp
+    ) -> pd.Series:
+        """
+        Return German day-ahead prices across the 2018 zone split.
+
+        Uses DE-AT-LU before 2018-10-01 and DE-LU after, so a 2015 to 2025 panel
+        has one German series. The ``source`` attribute records the split date.
+
+        Args:
+            start (str | pd.Timestamp): Start of the range (naive means UTC).
+            end (str | pd.Timestamp): End of the range, exclusive.
+
+        Returns:
+            pd.Series: Prices named ``price`` with a UTC ``time`` index.
+        """
+        split = _utc(DE_LU_SPLIT)
+        lo, hi = _utc(start), _utc(end)
+        parts: list[pd.Series] = []
+        if lo < split:
+            parts.append(self.day_ahead_prices("DE_AT_LU", lo, min(hi, split)))
+        if hi > split:
+            parts.append(self.day_ahead_prices("DE_LU", max(lo, split), hi))
+        prices: pd.Series = pd.concat(parts).sort_index()
+        prices.attrs["area"] = "DE_LU"
+        prices.attrs["source"] = f"DE_AT_LU before {DE_LU_SPLIT}, DE_LU after"
+        return prices

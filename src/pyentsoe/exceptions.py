@@ -1,5 +1,7 @@
 """Exceptions raised by pyentsoe."""
 
+from __future__ import annotations
+
 
 class EntsoeError(Exception):
     """Base class for every pyentsoe error."""

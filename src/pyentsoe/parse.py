@@ -1,0 +1,229 @@
+"""Parse ENTSO-E XML market documents into pandas objects."""
+
+from __future__ import annotations
+
+import re
+import xml.etree.ElementTree as ET  # ruff: ignore[suspicious-xml-etree-import] - safe for this input; see parse_xml
+
+import pandas as pd
+
+from pyentsoe.exceptions import EntsoeError, NoMatchingDataError
+
+_RESOLUTION = re.compile(r"^PT(\d+)([MH])$")
+
+
+def _local(tag: str) -> str:
+    """
+    Drop the XML namespace from a tag.
+
+    Args:
+        tag (str): A tag such as ``{urn:...}Period``.
+
+    Returns:
+        str: The local name, such as ``Period``.
+    """
+    return tag.rsplit("}", 1)[-1]
+
+
+def _child(node: ET.Element, name: str) -> ET.Element | None:
+    """
+    Return the first direct child with a given local name.
+
+    Args:
+        node (ET.Element): The parent element.
+        name (str): The local (namespace-free) tag name.
+
+    Returns:
+        ET.Element | None: The child, or ``None`` if there is none.
+    """
+    for item in node:
+        if _local(item.tag) == name:
+            return item
+    return None
+
+
+def _children(node: ET.Element, name: str) -> list[ET.Element]:
+    """
+    Return every direct child with a given local name.
+
+    Args:
+        node (ET.Element): The parent element.
+        name (str): The local (namespace-free) tag name.
+
+    Returns:
+        list[ET.Element]: The matching children, in document order.
+    """
+    return [item for item in node if _local(item.tag) == name]
+
+
+def _text(node: ET.Element, path: str) -> str | None:
+    """
+    Return the text at a slash-separated path of local names.
+
+    Args:
+        node (ET.Element): The element to start from.
+        path (str): Local names separated by ``/``, such as ``timeInterval/start``.
+
+    Returns:
+        str | None: The text, or ``None`` if any step of the path is missing.
+    """
+    current: ET.Element | None = node
+    for name in path.split("/"):
+        if current is None:
+            return None
+        current = _child(current, name)
+    return None if current is None else current.text
+
+
+def resolution_to_offset(resolution: str) -> pd.Timedelta:
+    """
+    Turn an ISO 8601 duration such as ``PT15M`` or ``PT60M`` into a Timedelta.
+
+    Args:
+        resolution (str): The ``<resolution>`` text of a ``<Period>``.
+
+    Returns:
+        pd.Timedelta: The step between two points.
+
+    Raises:
+        EntsoeError: If the duration is not in minutes or hours.
+    """
+    match = _RESOLUTION.match(resolution)
+    if not match:
+        msg = f"Unsupported resolution {resolution!r}"
+        raise EntsoeError(msg)
+    size, unit = int(match.group(1)), match.group(2)
+    return pd.Timedelta(minutes=size) if unit == "M" else pd.Timedelta(hours=size)
+
+
+def check_acknowledgement(root: ET.Element) -> None:
+    """
+    Raise if the document is an acknowledgement (the API's error format).
+
+    Args:
+        root (ET.Element): The root element of a response document.
+
+    Raises:
+        NoMatchingDataError: If the acknowledgement's reason code is 999.
+        EntsoeError: For any other acknowledgement.
+    """
+    if _local(root.tag) != "Acknowledgement_MarketDocument":
+        return
+    reason = _child(root, "Reason")
+    code = None if reason is None else _text(reason, "code")
+    text = None if reason is None else _text(reason, "text")
+    if code == "999":
+        raise NoMatchingDataError(text or "No matching data found.")
+    msg = f"ENTSO-E refused the request (reason {code}): {text}"
+    raise EntsoeError(msg)
+
+
+def raise_for_acknowledgement(body: bytes) -> None:
+    """
+    Raise the acknowledgement's error if an HTTP error body carries one.
+
+    Bad queries and empty results come back as HTTP 400 with an acknowledgement
+    document; a body that is not XML is ignored.
+
+    Args:
+        body (bytes): The error response body.
+    """
+    try:
+        root = parse_xml(body)
+    except ET.ParseError:
+        return
+    check_acknowledgement(root)
+
+
+def _period_series(period: ET.Element) -> pd.Series:
+    """
+    Return one ``<Period>`` as a price series on its full regular grid.
+
+    Curve type A03 (used for day-ahead prices since 2023) omits a point when its
+    value equals the previous one, so missing positions are filled forward.
+
+    Args:
+        period (ET.Element): A ``<Period>`` element.
+
+    Returns:
+        pd.Series: Prices indexed by UTC timestamps.
+
+    Raises:
+        EntsoeError: If the period has no time interval.
+    """
+    start_text = _text(period, "timeInterval/start")
+    end_text = _text(period, "timeInterval/end")
+    if start_text is None or end_text is None:
+        msg = "A <Period> has no time interval."
+        raise EntsoeError(msg)
+    start, end = pd.Timestamp(start_text), pd.Timestamp(end_text)
+    step = resolution_to_offset(_text(period, "resolution") or "")
+    n_steps = int((end - start) / step)
+    positions: list[int] = []
+    prices: list[float] = []
+    for point in _children(period, "Point"):
+        position = _text(point, "position")
+        price = _text(point, "price.amount")
+        if position is None or price is None:
+            continue
+        positions.append(int(position))
+        prices.append(float(price))
+    by_position = pd.Series(prices, index=positions, dtype="float64")
+    by_position = by_position[~by_position.index.duplicated(keep="first")]
+    full = by_position.reindex(range(1, n_steps + 1)).ffill()
+    index = pd.date_range(start, periods=n_steps, freq=step, tz="UTC")
+    return pd.Series(full.to_numpy(), index=index, name="price")
+
+
+def parse_xml(xml_text: str | bytes) -> ET.Element:
+    """
+    Parse an API response into an element tree.
+
+    The response comes from the ENTSO-E API over HTTPS. The standard-library
+    parser (expat >= 2.4.1, bundled with every supported Python) never resolves
+    external entities and caps entity expansion, which covers the attacks
+    ``defusedxml`` guards against.
+
+    Args:
+        xml_text (str | bytes): The XML document.
+
+    Returns:
+        ET.Element: The root element.
+    """
+    return ET.fromstring(xml_text)  # ruff: ignore[suspicious-xml-element-tree-usage] - see docstring
+
+
+def parse_prices(xml_text: str | bytes) -> pd.Series:
+    """
+    Parse a day-ahead price document (A44) into a UTC-indexed series in EUR/MWh.
+
+    When the document carries several classification sequences for the same
+    hours (some zones publish more than one auction result), only sequence 1 is
+    kept.
+
+    Args:
+        xml_text (str | bytes): The XML document.
+
+    Returns:
+        pd.Series: Prices named ``price``, indexed by UTC ``time``.
+
+    Raises:
+        NoMatchingDataError: If the document holds no price points.
+    """
+    root = parse_xml(xml_text)
+    check_acknowledgement(root)
+    pieces: list[pd.Series] = []
+    for series in _children(root, "TimeSeries"):
+        sequence = _text(
+            series, "classificationSequence_AttributeInstanceComponent.position"
+        )
+        if sequence not in {None, "1"}:
+            continue
+        pieces.extend(_period_series(period) for period in _children(series, "Period"))
+    if not pieces:
+        msg = "The document holds no price points."
+        raise NoMatchingDataError(msg)
+    prices: pd.Series = pd.concat(pieces).sort_index()
+    prices = prices[~prices.index.duplicated(keep="first")]
+    prices.index.name = "time"
+    return prices

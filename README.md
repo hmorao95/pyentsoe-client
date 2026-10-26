@@ -1,40 +1,80 @@
 # pyentsoe
 
-A small Python client for the **ENTSO-E Transparency Platform** REST API
-(`https://web-api.tp.entsoe.eu/api`). It returns day-ahead electricity prices by
-bidding zone as `pandas` series, caches raw responses for reproducibility, and keeps
-your token out of your code.
+[![CI](https://github.com/hmorao95/pyentsoe/actions/workflows/ci.yml/badge.svg)](https://github.com/hmorao95/pyentsoe/actions/workflows/ci.yml)
+[![Python](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/downloads/)
+[![uv](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/uv/main/assets/badge/v0.json)](https://github.com/astral-sh/uv)
+[![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
+[![Checked with mypy](https://img.shields.io/badge/mypy-checked-2a6db2.svg)](https://mypy-lang.org/)
+[![pre-commit](https://img.shields.io/badge/pre--commit-enabled-brightgreen?logo=pre-commit)](https://github.com/pre-commit/pre-commit)
+[![Keep a Changelog](https://img.shields.io/badge/changelog-Keep%20a%20Changelog-orange.svg)](CHANGELOG.md)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
-## Install
+A small Python client for the ENTSO-E Transparency Platform API that returns
+European day-ahead electricity prices by bidding zone as pandas series.
 
-Requires Python 3.10 or later.
+The [ENTSO-E Transparency Platform](https://transparency.entsoe.eu/) publishes
+market and system data for the European electricity network. Its REST API
+(`https://web-api.tp.entsoe.eu/api`) answers in XML, serves at most one year per
+call and has a few format quirks. This client handles them:
+
+- **Year limit.** Longer ranges are split at UTC new years.
+- **Omitted points.** Curve type A03 drops a point when its price equals the
+  previous one. The parser fills these forward, so the series sits on a full grid.
+- **Mixed resolution.** Hourly and 15-minute periods are both parsed; resample to
+  a common frequency before comparing zones.
+- **Several auction results.** When a document carries more than one
+  classification sequence for the same hours, only sequence 1 is kept.
+- **Empty periods.** A "no matching data" answer (reason code 999) inside a long
+  range is skipped. If the whole range is empty, `NoMatchingDataError` is raised.
+- **German zone split.** `day_ahead_prices_spliced` joins DE-AT-LU (before
+  2018-10-01) and DE-LU (after) into one German series.
+- **Retries and caching.** HTTP 429 and 5xx are retried with exponential
+  backoff, a small throttle keeps calls below the limit of 400 a minute, and raw
+  responses can be cached on disk for reproducibility.
+
+You need a free personal token. Register on the Transparency Platform, then
+email `transparency@entsoe.eu` with the subject "Restful API access". The client
+reads the token from the `ENTSOE_API_TOKEN` environment variable or a
+constructor argument. The API carries the token as a query parameter, so the
+client removes it from every error message. It is never written to disk or used
+in a cache filename.
+
+## Installation
+
+```bash
+git clone https://github.com/hmorao95/pyentsoe.git
+cd pyentsoe
+uv sync
+```
+
+Or add it to another uv project:
 
 ```bash
 uv add git+https://github.com/hmorao95/pyentsoe.git
-# or, with pip:
-pip install git+https://github.com/hmorao95/pyentsoe.git
 ```
 
-## Token
+Set your token for the session.
 
-The API needs a free personal token. Register on the Transparency Platform, then
-email `transparency@entsoe.eu` with the subject "Restful API access". Expose the
-token as an environment variable:
+PowerShell:
+
+```powershell
+$env:ENTSOE_API_TOKEN = "your-token"
+```
+
+macOS or Linux:
 
 ```bash
-export ENTSOE_API_TOKEN=xxxxxxxx        # macOS / Linux
-set ENTSOE_API_TOKEN=xxxxxxxx           # Windows (session only)
+export ENTSOE_API_TOKEN="your-token"
 ```
 
-The token travels as a query parameter, so the client removes it from error messages
-and never writes it to disk. Do not commit it: `.gitignore` excludes `.env` files.
+Do not commit it: `.gitignore` excludes `.env` files.
 
 ## Usage
 
 ```python
 from pyentsoe import EntsoeClient
 
-client = EntsoeClient(cache_dir="data/raw/entsoe")
+client = EntsoeClient(cache_dir="data/raw/entsoe")  # reads ENTSOE_API_TOKEN
 
 # Hourly (15-minute from late 2025) prices, EUR/MWh, UTC index.
 pt = client.day_ahead_prices("PT", "2015-01-01", "2026-01-01")
@@ -50,32 +90,38 @@ pt_monthly = pt.resample("MS").mean()
 ```
 
 Area names follow `entsoe-py` (`"DE_LU"`, `"IT_NORD"`, `"IE_SEM"` and so on); see
-`pyentsoe.AREAS`. A raw 16-character EIC code also works.
+`pyentsoe.AREAS`. A raw 16-character EIC code also works. A runnable script is in
+[`examples/quickstart.py`](examples/quickstart.py).
 
-## What the client handles
+## Command line
 
-- **Year limit.** The API serves at most one year per call. Longer ranges are split
-  at UTC new years.
-- **Omitted points.** Curve type A03 drops a point when its price equals the
-  previous one. The parser fills these forward, so the series sits on a full grid.
-- **Mixed resolution.** Hourly and 15-minute periods are both parsed; resample to a
-  common frequency before comparing zones.
-- **Several auction results.** When a document carries more than one classification
-  sequence for the same hours, only sequence 1 is kept.
-- **Empty periods.** A "no matching data" answer (reason code 999) inside a long
-  range is skipped. If the whole range is empty, `NoMatchingDataError` is raised.
-- **Retries.** HTTP 429 and 5xx are retried with exponential backoff. A small
-  throttle keeps calls below the limit of 400 a minute.
+```bash
+uv run pyentsoe areas
+uv run pyentsoe day-ahead-prices PT 2024-03-01 2024-04-01
+uv run pyentsoe day-ahead-prices FR 2024-01-01 2024-02-01 --tz local --out fr.csv
+uv run pyentsoe day-ahead-prices-spliced 2015-01-01 2026-01-01 --out de.json
+uv run pyentsoe --cache-dir .cache/entsoe day-ahead-prices ES 2024-01-01 2024-02-01
+uv run python -m pyentsoe --help
+```
+
+A bare output filename is written under `outputs/`; `.json` writes JSON, any
+other suffix CSV. The command line reads the token only from `ENTSOE_API_TOKEN`,
+so it never ends up in your shell history.
 
 ## Development
 
-```bash
-uv sync
-uv run ruff format --check && uv run ruff check && uv run ty check && uv run pytest -q
-```
+See [AGENTS.md](AGENTS.md) for the quality gate (ruff, codespell, deptry,
+interrogate, strict mypy, ty and pytest), which CI runs on every push. The tests
+replace `urllib.request.urlopen` with canned XML documents and never call the
+API.
 
-The tests run offline against canned XML documents.
+## Citation
+
+If you use this package, please cite it (see [CITATION.cff](CITATION.cff)):
+
+> Morão, H. (2026). *pyentsoe* (version 0.1.0). https://github.com/hmorao95/pyentsoe
 
 ## License
 
-MIT.
+MIT. The data are published by ENTSO-E on the Transparency Platform under its
+terms of use. This project is not affiliated with or endorsed by ENTSO-E.

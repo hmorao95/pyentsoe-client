@@ -1,0 +1,120 @@
+# Agent guide
+
+Instructions for AI coding agents working in this repository. Human contributors
+may find it useful too.
+
+## What this is
+
+`pyentsoe` is a small, typed Python client for the ENTSO-E Transparency Platform
+REST API (`https://web-api.tp.entsoe.eu/api`). It authenticates with a personal
+token and returns European day-ahead electricity prices by bidding zone as
+pandas series: yearly request chunks, XML parsing with A03 forward-fill,
+15-minute and hourly resolution, a German series spliced across the 2018 zone
+split, an on-disk response cache, retries with backoff, and a python-fire CLI.
+It follows the conventions of [`eia-api`](https://github.com/hmorao95/eia-api).
+
+Layout:
+
+- `src/pyentsoe/`: the package.
+  - `client.py`: `EntsoeClient` (requests, retries, cache, day-ahead prices).
+  - `parse.py`: XML parsing (`parse_prices`, acknowledgements, resolutions).
+  - `areas.py`: bidding-zone names and EIC codes (`AREAS`, `lookup`).
+  - `exceptions.py`: the `EntsoeError` hierarchy.
+  - `cli.py`: the fire CLI (`_Cli`, `main`).
+  - `__init__.py` re-exports the public API; `__main__.py` enables `python -m`.
+- `tests/`: offline pytest suite (no API calls).
+- `examples/`: runnable scripts; linted and type-checked like the package.
+- `outputs/`: default destination for CLI extracts (gitignored).
+
+## Setup
+
+Managed with [uv](https://docs.astral.sh/uv/). One command:
+
+```bash
+uv sync
+```
+
+Run anything through `uv run` (the console script lives in `.venv`):
+
+```bash
+uv run pyentsoe areas
+uv run python -m pyentsoe --help
+```
+
+Live use needs a personal token in the `ENTSOE_API_TOKEN` environment variable
+(register on https://transparency.entsoe.eu/, then email
+`transparency@entsoe.eu` asking for "Restful API access"). The test suite does
+not need one.
+
+## Quality gate (must pass before every commit)
+
+CI runs exactly these; run them locally first:
+
+```bash
+uv run ruff check .
+uv run ruff format --check .
+uv run codespell src tests README.md CHANGELOG.md
+uv run deptry src
+uv run interrogate -c pyproject.toml src tests         # docstring coverage >= 95%
+uv run mypy                                             # strict
+uv run ty check
+uv run pytest                                           # also checks pyproject == CITATION
+```
+
+Do not weaken the gate to make it pass. Fix the code, or if a rule is genuinely
+wrong for a case, add a narrowly-scoped ignore with a comment explaining why.
+
+## Conventions
+
+- **Docstrings**: verbose Google style: a summary line, an explanatory
+  paragraph, then typed `Args:` / `Returns:` / `Raises:`. `interrogate` and the
+  ruff `D`/`DOC` rules enforce this.
+- **Typing**: `mypy --strict` and `ty` must pass; annotate everything.
+  `from __future__ import annotations` is on.
+- **Imports**: absolute (`from pyentsoe.parse import ...`); relative imports are
+  banned. fire is imported lazily inside `main()` on purpose.
+- **Exceptions**: assign the message to a `msg` variable, then `raise` (ruff
+  `EM`). Library errors derive from `EntsoeError`.
+- **HTTP**: every request goes through `EntsoeClient.raw` and `_fetch`
+  (`urllib.request.urlopen`), which handle the token, caching, throttling,
+  retries and the API's acknowledgement errors. XML is parsed only through
+  `pyentsoe.parse.parse_xml`.
+- **Secrets**: the token travels as the `securityToken` query parameter, so it
+  is never logged, written to a file, included in a cache filename or accepted
+  as a CLI flag, and every error message passes through `_redact`. Keep it that
+  way, and test it.
+- **Line length**: formatter targets 88; `E501` allows up to 150.
+
+## Tests
+
+- Never hit the network. Monkeypatch `urllib.request.urlopen` with the fakes in
+  `tests/test_client.py` (`fake_api`, `failing_urlopen`, `FakeResponse`); build
+  XML with `document`, `time_series` and `period`. `time.sleep` is stubbed.
+- CLI tests drive fire directly: `fire.Fire(cli, command=[...])`.
+- Add tests for every new behavior; keep coverage healthy.
+
+## Dependencies
+
+- Add runtime deps with `uv add <pkg>`; dev/typing deps go in the `dev`/`typing`
+  groups in `pyproject.toml`.
+- A dependency used only indirectly (not imported) must be added to
+  `[tool.deptry.per_rule_ignores] DEP002`.
+
+## Git and releases
+
+- Work on a branch (`feature/…`, `fix/…`, `chore/…`), open a PR, and squash-merge
+  once CI is green. Reference issues with `Closes #N`.
+- **Commit as the repo owner. Never add a Co-Authored-By / AI-authorship trailer
+  to commits, tags or PRs.** Do not skip hooks or bypass signing.
+- **Releasing** (SemVer): after merging to `main`,
+  1. move the `[Unreleased]` changelog items under a new `## [X.Y.Z] - <date>`
+     section and update the compare links at the bottom;
+  2. bump the version in **`pyproject.toml`**, **`CITATION.cff`** (and its
+     `date-released`), the README citation line, `pyentsoe.__version__` and
+     **`uv.lock`** (`uv lock`);
+  3. commit, push, wait for CI;
+  4. `git tag -a vX.Y.Z` and `gh release create vX.Y.Z`.
+- A published GitHub release triggers `.github/workflows/publish.yml` (uv build +
+  `uv publish` via PyPI Trusted Publishing, no token), which first checks that
+  the tag, `pyproject` and `CITATION` versions agree. The package is not on PyPI
+  yet: set up Trusted Publishing for it before the first release.

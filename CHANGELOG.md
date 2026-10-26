@@ -1,0 +1,41 @@
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com),
+and this project adheres to [Semantic Versioning](https://semver.org).
+
+## [Unreleased]
+
+### Added
+
+- A python-fire command-line interface: the `pyentsoe` console script and
+  `python -m pyentsoe`, with `areas`, `day-ahead-prices` and
+  `day-ahead-prices-spliced` subcommands. `--out` writes CSV or JSON (a bare
+  filename goes under `outputs/`). The token is read only from
+  `ENTSOE_API_TOKEN`, never from a flag.
+- `pyentsoe.main` (the CLI entry point) is re-exported from the package.
+- `pyentsoe.parse.parse_xml`, the single place XML responses are parsed.
+- `py.typed`, so type checkers use the package's annotations.
+- `CHANGELOG.md`, `CITATION.cff`, `AGENTS.md`, `CLAUDE.md` and a pre-commit
+  configuration.
+- A publish workflow (`publish.yml`) that builds with uv and checks that the
+  release tag, `pyproject.toml` and `CITATION.cff` versions agree.
+- Tests for the CLI, retries, HTTP 400 bodies, time zones, the module entry
+  point and version consistency (pyproject, CITATION, README, `__version__`).
+
+### Changed
+
+- The package moved from `pyentsoe/` to `src/pyentsoe/`; the import name is
+  still `pyentsoe` and every public name is unchanged.
+- The build backend is now hatchling (was setuptools).
+- `fire` is a new runtime dependency (for the CLI; imported lazily).
+- The quality gate now matches `eia-api`: the full ruff rule set (preview, Google
+  docstrings), codespell, deptry, interrogate (95% docstring coverage), strict
+  mypy and ty, and pytest with coverage. CI runs all of them on Python 3.10.
+- Docstrings are now Google style throughout, and every module uses absolute
+  imports.
+- `EntsoeClient` now rejects a `base_url` that is not `http` or `https` with a
+  `ValueError` (other schemes never worked against the API).
+
+[Unreleased]: https://github.com/hmorao95/pyentsoe/commits/main
