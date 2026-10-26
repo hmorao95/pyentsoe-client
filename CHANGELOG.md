@@ -26,6 +26,9 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ### Changed
 
+- The repository was renamed from `pyentsoe` to `entsoe-api`, and the
+  distribution from `pyentsoe` to `entsoe-api`. The import name and the CLI
+  command are still `pyentsoe`. GitHub redirects the old URLs.
 - The package moved from `pyentsoe/` to `src/pyentsoe/`; the import name is
   still `pyentsoe` and every public name is unchanged.
 - The build backend is now hatchling (was setuptools).
@@ -38,4 +41,4 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 - `EntsoeClient` now rejects a `base_url` that is not `http` or `https` with a
   `ValueError` (other schemes never worked against the API).
 
-[Unreleased]: https://github.com/hmorao95/pyentsoe/commits/main
+[Unreleased]: https://github.com/hmorao95/entsoe-api/commits/main

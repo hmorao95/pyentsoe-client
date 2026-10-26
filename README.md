@@ -1,6 +1,6 @@
-# pyentsoe
+# entsoe-api
 
-[![CI](https://github.com/hmorao95/pyentsoe/actions/workflows/ci.yml/badge.svg)](https://github.com/hmorao95/pyentsoe/actions/workflows/ci.yml)
+[![CI](https://github.com/hmorao95/entsoe-api/actions/workflows/ci.yml/badge.svg)](https://github.com/hmorao95/entsoe-api/actions/workflows/ci.yml)
 [![Python](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/downloads/)
 [![uv](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/uv/main/assets/badge/v0.json)](https://github.com/astral-sh/uv)
 [![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
@@ -42,15 +42,15 @@ in a cache filename.
 ## Installation
 
 ```bash
-git clone https://github.com/hmorao95/pyentsoe.git
-cd pyentsoe
+git clone https://github.com/hmorao95/entsoe-api.git
+cd entsoe-api
 uv sync
 ```
 
 Or add it to another uv project:
 
 ```bash
-uv add git+https://github.com/hmorao95/pyentsoe.git
+uv add git+https://github.com/hmorao95/entsoe-api.git
 ```
 
 Set your token for the session.
@@ -119,7 +119,7 @@ API.
 
 If you use this package, please cite it (see [CITATION.cff](CITATION.cff)):
 
-> Morão, H. (2026). *pyentsoe* (version 0.1.0). https://github.com/hmorao95/pyentsoe
+> Morão, H. (2026). *entsoe-api* (version 0.1.0). https://github.com/hmorao95/entsoe-api
 
 ## License
 

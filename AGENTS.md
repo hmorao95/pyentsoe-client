@@ -5,12 +5,13 @@ may find it useful too.
 
 ## What this is
 
-`pyentsoe` is a small, typed Python client for the ENTSO-E Transparency Platform
-REST API (`https://web-api.tp.entsoe.eu/api`). It authenticates with a personal
-token and returns European day-ahead electricity prices by bidding zone as
-pandas series: yearly request chunks, XML parsing with A03 forward-fill,
-15-minute and hourly resolution, a German series spliced across the 2018 zone
-split, an on-disk response cache, retries with backoff, and a python-fire CLI.
+`entsoe-api` (import name `pyentsoe`) is a small, typed Python client for the
+ENTSO-E Transparency Platform REST API (`https://web-api.tp.entsoe.eu/api`).
+It authenticates with a personal token and returns European day-ahead
+electricity prices by bidding zone as pandas series: yearly request chunks, XML
+parsing with A03 forward-fill, 15-minute and hourly resolution, a German series
+spliced across the 2018 zone split, an on-disk response cache, retries with
+backoff, and a python-fire CLI.
 It follows the conventions of [`eia-api`](https://github.com/hmorao95/eia-api).
 
 Layout:
