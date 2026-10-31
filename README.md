@@ -93,6 +93,53 @@ Area names follow `entsoe-py` (`"DE_LU"`, `"IT_NORD"`, `"IE_SEM"` and so on); se
 `pyentsoe.AREAS`. A raw 16-character EIC code also works. A runnable script is in
 [`examples/quickstart.py`](examples/quickstart.py).
 
+### Tidy output
+
+`tidy=True` (opt-in; the default series is unchanged) returns a long DataFrame
+with exactly the columns `date`, `area`, `value` and `unit`, the same shape as
+the author's other API wrappers, so extracts can be stacked:
+
+```python
+tidy = client.day_ahead_prices("PT", "2024-01-01", "2024-02-01", tidy=True)
+```
+
+`date` is the start of each delivery period in **UTC, without a time zone**
+(the tz-aware index is converted to UTC and the zone dropped; `tz` is ignored in
+this shape). `area` is the zone name or EIC code you passed (`DE_LU` for the
+spliced German series), `value` is float64 and `unit` is `EUR/MWh`.
+
+### Polars
+
+`as_polars=True` returns a `polars.DataFrame` (with `tidy=True` too). polars is
+an optional extra: `uv add "entsoe-api[polars] @ git+https://github.com/hmorao95/entsoe-api.git"`
+or `pip install "entsoe-api[polars]"`. Without `tidy` the polars frame has the
+columns `time` and `price`.
+
+### Incremental updates
+
+`update_csv` keeps a CSV current: the first run writes the full extract, later
+runs fetch the range again and upsert on the row key (the timestamp, plus `area`
+in the tidy shape). Revised prices are overwritten, new hours appended, and rows
+outside the fetched range kept. It returns only the new or revised rows, and
+leaves the file untouched when nothing changed. `new_observations` is the
+file-free version: it compares a DataFrame (or CSV path) with a fresh pull.
+
+```python
+client.update_csv("pt.csv", "PT", "2024-01-01", "2026-01-01")
+client.update_csv("pt_tidy.csv", "PT", "2024-01-01", "2026-01-01", tidy=True)
+delta = client.new_observations("pt.csv", "PT", "2025-01-01", "2026-01-01")
+```
+
+Pass `"DE_SPLICED"` as the area to any of the file methods for the spliced
+German series.
+
+### Parquet
+
+```python
+client.to_parquet("pt.parquet", "PT", "2024-01-01", "2025-01-01")  # time, price
+client.to_parquet("pt_tidy.parquet", "PT", "2024-01-01", "2025-01-01", tidy=True)
+```
+
 ## Command line
 
 ```bash
@@ -101,11 +148,15 @@ uv run pyentsoe day-ahead-prices PT 2024-03-01 2024-04-01
 uv run pyentsoe day-ahead-prices FR 2024-01-01 2024-02-01 --tz local --out fr.csv
 uv run pyentsoe day-ahead-prices-spliced 2015-01-01 2026-01-01 --out de.json
 uv run pyentsoe --cache-dir .cache/entsoe day-ahead-prices ES 2024-01-01 2024-02-01
+uv run pyentsoe day-ahead-prices PT 2024-01-01 2024-02-01 --tidy --out pt.parquet
+uv run pyentsoe to-parquet pt.parquet PT 2024-01-01 2025-01-01 --tidy
+uv run pyentsoe update-csv pt.csv PT 2024-01-01 2026-01-01
 uv run python -m pyentsoe --help
 ```
 
-A bare output filename is written under `outputs/`; `.json` writes JSON, any
-other suffix CSV. The command line reads the token only from `ENTSOE_API_TOKEN`,
+A bare output filename is written under `outputs/`; `.json` writes JSON,
+`.parquet` Parquet, any other suffix CSV. `--tidy` switches any data command to
+the tidy columns. The command line reads the token only from `ENTSOE_API_TOKEN`,
 so it never ends up in your shell history.
 
 ## Logging

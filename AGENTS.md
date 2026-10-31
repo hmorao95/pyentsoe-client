@@ -20,6 +20,8 @@ Layout:
   - `client.py`: `EntsoeClient` (requests, retries, cache, day-ahead prices).
   - `parse.py`: XML parsing (`parse_prices`, acknowledgements, resolutions).
   - `areas.py`: bidding-zone names and EIC codes (`AREAS`, `lookup`).
+  - `_frames.py`: private helpers for the tidy/polars outputs, Parquet and
+    the incremental CSV updates (`update_csv`, `new_observations`).
   - `exceptions.py`: the `EntsoeError` hierarchy.
   - `cli.py`: the fire CLI (`_Cli`, `main`).
   - `__init__.py` re-exports the public API; `__main__.py` enables `python -m`.

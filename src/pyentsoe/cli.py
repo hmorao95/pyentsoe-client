@@ -11,14 +11,12 @@ from __future__ import annotations
 import logging
 import sys
 from pathlib import Path
-from typing import TYPE_CHECKING
+
+import pandas as pd
 
 from pyentsoe.areas import AREAS
 from pyentsoe.client import EntsoeClient
 from pyentsoe.exceptions import EntsoeError
-
-if TYPE_CHECKING:
-    import pandas as pd
 
 _log = logging.getLogger("pyentsoe")
 
@@ -175,25 +173,34 @@ class _Cli:
         candidate.parent.mkdir(parents=True, exist_ok=True)
         return candidate
 
-    def _emit(self, prices: pd.Series, out: str | None) -> str:
+    def _emit(self, prices: pd.Series | pd.DataFrame, out: str | None) -> str:
         """
-        Render a series as text, or write it to ``out``.
+        Render prices as text, or write them to ``out``.
 
         Args:
-            prices (pd.Series): The prices to show or save.
+            prices (pd.Series | pd.DataFrame): The prices to show or save: a
+                series (default shape) or the tidy DataFrame.
             out (str | None): Destination file; ``.json`` writes JSON (ISO
-                dates), anything else CSV.
+                dates), ``.parquet`` Parquet, anything else CSV.
 
         Returns:
-            str: The rendered series, or a status line when ``out`` is used.
+            str: The rendered prices, or a status line when ``out`` is used.
         """
+        tidy = isinstance(prices, pd.DataFrame)
         if not out:
-            return prices.to_string()
+            return prices.to_string(index=False) if tidy else prices.to_string()
         path = self._resolve_out(out)
-        if path.suffix.lower() == ".json":
-            prices.to_json(path, date_format="iso")
+        suffix = path.suffix.lower()
+        if suffix == ".parquet":
+            frame = prices if tidy else prices.rename_axis("time").reset_index()
+            frame.to_parquet(path, index=False)
+        elif suffix == ".json":
+            if tidy:
+                prices.to_json(path, orient="records", date_format="iso", indent=2)
+            else:
+                prices.to_json(path, date_format="iso")
         else:
-            prices.to_csv(path)
+            prices.to_csv(path, index=not tidy)
         _log.info("Wrote %d rows to %s", len(prices), path)
         return f"Wrote {len(prices):,} rows -> {path}"
 
@@ -211,13 +218,15 @@ class _Cli:
             for name, area in AREAS.items()
         )
 
-    def day_ahead_prices(
+    def day_ahead_prices(  # ruff: ignore[too-many-arguments] - the client method plus --out/--tidy
         self,
         area: str,
         start: str,
         end: str,
         tz: str | None = None,
         out: str | None = None,
+        *,
+        tidy: bool = False,
     ) -> str:
         """
         Fetch day-ahead prices (EUR/MWh) for one bidding zone over [start, end).
@@ -227,16 +236,21 @@ class _Cli:
             start (str): Start date, e.g. ``2024-01-01`` (UTC).
             end (str): End date, exclusive.
             tz (str | None): Index time zone; ``local`` uses the zone's time.
-            out (str | None): Write here instead of printing (CSV or ``.json``).
+            out (str | None): Write here instead of printing (CSV, ``.json``
+                or ``.parquet``).
+            tidy (bool): Use the tidy columns ``date`` (UTC), ``area``,
+                ``value`` and ``unit``.
 
         Returns:
-            str: The rendered series, or a status line when ``out`` is used.
+            str: The rendered prices, or a status line when ``out`` is used.
         """
-        prices = self._client.day_ahead_prices(area, str(start), str(end), tz=tz)
+        prices = self._client.day_ahead_prices(
+            area, str(start), str(end), tz=tz, tidy=tidy
+        )
         return self._emit(prices, out)
 
     def day_ahead_prices_spliced(
-        self, start: str, end: str, out: str | None = None
+        self, start: str, end: str, out: str | None = None, *, tidy: bool = False
     ) -> str:
         """
         Fetch German day-ahead prices across the 2018 bidding-zone split.
@@ -244,13 +258,78 @@ class _Cli:
         Args:
             start (str): Start date, e.g. ``2015-01-01`` (UTC).
             end (str): End date, exclusive.
-            out (str | None): Write here instead of printing (CSV or ``.json``).
+            out (str | None): Write here instead of printing (CSV, ``.json``
+                or ``.parquet``).
+            tidy (bool): Use the tidy columns ``date`` (UTC), ``area``,
+                ``value`` and ``unit``.
 
         Returns:
-            str: The rendered series, or a status line when ``out`` is used.
+            str: The rendered prices, or a status line when ``out`` is used.
         """
-        prices = self._client.day_ahead_prices_spliced(str(start), str(end))
+        prices = self._client.day_ahead_prices_spliced(str(start), str(end), tidy=tidy)
         return self._emit(prices, out)
+
+    def to_parquet(  # ruff: ignore[too-many-arguments] - mirrors day_ahead_prices
+        self,
+        path: str,
+        area: str,
+        start: str,
+        end: str,
+        tz: str | None = None,
+        *,
+        tidy: bool = False,
+    ) -> str:
+        """
+        Write day-ahead prices to a Parquet file.
+
+        Args:
+            path (str): Destination ``.parquet`` path; a bare name goes to
+                ``outputs/``.
+            area (str): A zone name, an EIC code, or ``DE_SPLICED`` for the
+                German series spliced across the 2018 split.
+            start (str): Start date, e.g. ``2024-01-01`` (UTC).
+            end (str): End date, exclusive.
+            tz (str | None): Time zone of the ``time`` column (default shape).
+            tidy (bool): Write the tidy columns instead.
+
+        Returns:
+            str: A status line naming the file written.
+        """
+        target = self._client.to_parquet(
+            self._resolve_out(path), area, str(start), str(end), tz=tz, tidy=tidy
+        )
+        return f"Wrote {target}"
+
+    def update_csv(  # ruff: ignore[too-many-arguments] - mirrors day_ahead_prices
+        self,
+        path: str,
+        area: str,
+        start: str,
+        end: str,
+        tz: str | None = None,
+        *,
+        tidy: bool = False,
+    ) -> str:
+        """
+        Create or incrementally update a CSV of day-ahead prices.
+
+        Args:
+            path (str): The CSV to create or update; a bare name goes to
+                ``outputs/``.
+            area (str): A zone name, an EIC code, or ``DE_SPLICED``.
+            start (str): Start date, e.g. ``2024-01-01`` (UTC).
+            end (str): End date, exclusive.
+            tz (str | None): Time zone of the ``time`` column (default shape).
+            tidy (bool): Use the tidy columns instead.
+
+        Returns:
+            str: A status line with the number of new or revised rows.
+        """
+        target = self._resolve_out(path)
+        changed = self._client.update_csv(
+            target, area, str(start), str(end), tz=tz, tidy=tidy
+        )
+        return f"Wrote {len(changed):,} new/revised rows -> {target}"
 
 
 def main() -> None:

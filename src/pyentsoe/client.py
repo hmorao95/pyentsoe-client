@@ -20,9 +20,12 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
+from typing import TYPE_CHECKING, Any, Literal, overload
 
 import pandas as pd
 
+from pyentsoe._frames import as_polars as as_polars_frame
+from pyentsoe._frames import finish_tidy, new_rows, update_csv_file, write_parquet
 from pyentsoe.areas import DE_LU_SPLIT, lookup
 from pyentsoe.exceptions import (
     EntsoeAuthError,
@@ -32,11 +35,21 @@ from pyentsoe.exceptions import (
 )
 from pyentsoe.parse import parse_prices, raise_for_acknowledgement
 
+if TYPE_CHECKING:
+    import polars as pl
+
 DEFAULT_BASE_URL = "https://web-api.tp.entsoe.eu/api"
 TOKEN_ENV = "ENTSOE_API_TOKEN"  # ruff: ignore[hardcoded-password-string] - the variable name, not a token
 _RETRY_CODES = (429, 500, 502, 503, 504)
 _HTTP_BAD_REQUEST = 400
 _HTTP_UNAUTHORIZED = 401
+
+#: Unit of day-ahead prices (document type A44), used in the tidy shape.
+PRICE_UNIT = "EUR/MWh"
+
+#: Pseudo-area selecting :meth:`EntsoeClient.day_ahead_prices_spliced` in the
+#: file writers and incremental updates.
+SPLICED_AREA = "DE_SPLICED"
 
 # The package logger. As a library it only emits records; the NullHandler keeps
 # them silent until an application (or the CLI, see ``cli._configure_logging``)
@@ -349,7 +362,7 @@ class EntsoeClient:
         raise EntsoeError(msg)
 
     # -- day-ahead prices --------------------------------------------------
-    def day_ahead_prices(
+    def _prices(
         self,
         area: str,
         start: str | pd.Timestamp,
@@ -433,7 +446,7 @@ class EntsoeClient:
             prices = prices.tz_convert(info.tz if tz == "local" else tz)
         return prices
 
-    def day_ahead_prices_spliced(
+    def _prices_spliced(
         self, start: str | pd.Timestamp, end: str | pd.Timestamp
     ) -> pd.Series:
         """
@@ -453,10 +466,365 @@ class EntsoeClient:
         lo, hi = _utc(start), _utc(end)
         parts: list[pd.Series] = []
         if lo < split:
-            parts.append(self.day_ahead_prices("DE_AT_LU", lo, min(hi, split)))
+            parts.append(self._prices("DE_AT_LU", lo, min(hi, split)))
         if hi > split:
-            parts.append(self.day_ahead_prices("DE_LU", max(lo, split), hi))
+            parts.append(self._prices("DE_LU", max(lo, split), hi))
         prices: pd.Series = pd.concat(parts).sort_index()
         prices.attrs["area"] = "DE_LU"
         prices.attrs["source"] = f"DE_AT_LU before {DE_LU_SPLIT}, DE_LU after"
         return prices
+
+    # -- public data methods -----------------------------------------------
+    @overload
+    def day_ahead_prices(
+        self,
+        area: str,
+        start: str | pd.Timestamp,
+        end: str | pd.Timestamp,
+        *,
+        tz: str | None = ...,
+        tidy: Literal[False] = ...,
+        as_polars: Literal[False] = ...,
+    ) -> pd.Series: ...
+    @overload
+    def day_ahead_prices(
+        self,
+        area: str,
+        start: str | pd.Timestamp,
+        end: str | pd.Timestamp,
+        *,
+        tz: str | None = ...,
+        tidy: Literal[True],
+        as_polars: Literal[False] = ...,
+    ) -> pd.DataFrame: ...
+    @overload
+    def day_ahead_prices(
+        self,
+        area: str,
+        start: str | pd.Timestamp,
+        end: str | pd.Timestamp,
+        *,
+        tz: str | None = ...,
+        tidy: bool = ...,
+        as_polars: Literal[True],
+    ) -> pl.DataFrame: ...
+    @overload
+    def day_ahead_prices(
+        self,
+        area: str,
+        start: str | pd.Timestamp,
+        end: str | pd.Timestamp,
+        *,
+        tz: str | None = ...,
+        tidy: bool = ...,
+        as_polars: Literal[False] = ...,
+    ) -> pd.Series | pd.DataFrame: ...
+    @overload
+    def day_ahead_prices(
+        self,
+        area: str,
+        start: str | pd.Timestamp,
+        end: str | pd.Timestamp,
+        *,
+        tz: str | None = ...,
+        tidy: bool = ...,
+        as_polars: bool = ...,
+    ) -> pd.Series | pd.DataFrame | pl.DataFrame: ...
+    def day_ahead_prices(  # ruff: ignore[too-many-arguments] - output switches are keyword-only
+        self,
+        area: str,
+        start: str | pd.Timestamp,
+        end: str | pd.Timestamp,
+        *,
+        tz: str | None = None,
+        tidy: bool = False,
+        as_polars: bool = False,
+    ) -> pd.Series | pd.DataFrame | pl.DataFrame:
+        """
+        Return day-ahead prices (EUR/MWh) for one bidding zone over [start, end).
+
+        Long ranges are split into yearly calls. Resolution follows the market:
+        hourly until the 2025 switch to 15-minute products, 15-minute after.
+        Chunks with no data are skipped.
+
+        With ``tidy=True`` the result is a long DataFrame with exactly the
+        columns ``date``, ``area``, ``value`` and ``unit`` (``"EUR/MWh"``),
+        the shape shared by the other API wrappers. ``date`` is the start of
+        each delivery period in **UTC, tz-naive**: the tz-aware index is
+        converted to UTC and the zone dropped (``tz`` is ignored in that
+        shape). ``area`` is the zone name (or EIC code) passed in.
+
+        Args:
+            area (str): A zone name from :data:`pyentsoe.AREAS` or an EIC code.
+            start (str | pd.Timestamp): Start of the range (naive means UTC).
+            end (str | pd.Timestamp): End of the range, exclusive.
+            tz (str | None): Time zone of the returned index. UTC if omitted;
+                ``"local"`` uses the zone's own time.
+            tidy (bool): Return the tidy long DataFrame described above.
+            as_polars (bool): Return a polars DataFrame (needs the ``polars``
+                extra). Without ``tidy`` its columns are ``time`` and ``price``.
+
+        Returns:
+            pd.Series | pd.DataFrame | pl.DataFrame: By default prices named
+            ``price`` with a ``time`` index; the tidy DataFrame with ``tidy``;
+            a polars DataFrame with ``as_polars``.
+        """
+        prices = self._prices(area, start, end, tz=tz)
+        return _shape(prices, tidy=tidy, as_polars=as_polars)
+
+    @overload
+    def day_ahead_prices_spliced(
+        self,
+        start: str | pd.Timestamp,
+        end: str | pd.Timestamp,
+        *,
+        tidy: Literal[False] = ...,
+        as_polars: Literal[False] = ...,
+    ) -> pd.Series: ...
+    @overload
+    def day_ahead_prices_spliced(
+        self,
+        start: str | pd.Timestamp,
+        end: str | pd.Timestamp,
+        *,
+        tidy: Literal[True],
+        as_polars: Literal[False] = ...,
+    ) -> pd.DataFrame: ...
+    @overload
+    def day_ahead_prices_spliced(
+        self,
+        start: str | pd.Timestamp,
+        end: str | pd.Timestamp,
+        *,
+        tidy: bool = ...,
+        as_polars: Literal[True],
+    ) -> pl.DataFrame: ...
+    @overload
+    def day_ahead_prices_spliced(
+        self,
+        start: str | pd.Timestamp,
+        end: str | pd.Timestamp,
+        *,
+        tidy: bool = ...,
+        as_polars: Literal[False] = ...,
+    ) -> pd.Series | pd.DataFrame: ...
+    @overload
+    def day_ahead_prices_spliced(
+        self,
+        start: str | pd.Timestamp,
+        end: str | pd.Timestamp,
+        *,
+        tidy: bool = ...,
+        as_polars: bool = ...,
+    ) -> pd.Series | pd.DataFrame | pl.DataFrame: ...
+    def day_ahead_prices_spliced(
+        self,
+        start: str | pd.Timestamp,
+        end: str | pd.Timestamp,
+        *,
+        tidy: bool = False,
+        as_polars: bool = False,
+    ) -> pd.Series | pd.DataFrame | pl.DataFrame:
+        """
+        Return German day-ahead prices across the 2018 zone split.
+
+        Uses DE-AT-LU before 2018-10-01 and DE-LU after, so a 2015 to 2025 panel
+        has one German series. The ``source`` attribute records the split date.
+        In the tidy shape (see :meth:`day_ahead_prices`) ``area`` is ``DE_LU``
+        throughout and ``date`` is UTC, tz-naive.
+
+        Args:
+            start (str | pd.Timestamp): Start of the range (naive means UTC).
+            end (str | pd.Timestamp): End of the range, exclusive.
+            tidy (bool): Return the tidy long DataFrame.
+            as_polars (bool): Return a polars DataFrame (needs the ``polars``
+                extra).
+
+        Returns:
+            pd.Series | pd.DataFrame | pl.DataFrame: By default prices named
+            ``price`` with a UTC ``time`` index; the tidy DataFrame with
+            ``tidy``; a polars DataFrame with ``as_polars``.
+        """
+        prices = self._prices_spliced(start, end)
+        return _shape(prices, tidy=tidy, as_polars=as_polars)
+
+    # -- files and incremental updates -------------------------------------
+    def _frame(
+        self,
+        area: str,
+        start: str | pd.Timestamp,
+        end: str | pd.Timestamp,
+        *,
+        tz: str | None = None,
+        tidy: bool = False,
+    ) -> pd.DataFrame:
+        """
+        Fetch prices as a pandas DataFrame, in the default or the tidy shape.
+
+        Args:
+            area (str): A zone name or EIC code; ``"DE_SPLICED"`` selects
+                :meth:`day_ahead_prices_spliced`.
+            start (str | pd.Timestamp): Start of the range (naive means UTC).
+            end (str | pd.Timestamp): End of the range, exclusive.
+            tz (str | None): Index time zone of the default shape.
+            tidy (bool): Return the tidy columns.
+
+        Returns:
+            pd.DataFrame: ``time`` and ``price`` columns, or the tidy columns.
+        """
+        if area == SPLICED_AREA:
+            prices = self._prices_spliced(start, end)
+            if tz:
+                prices = prices.tz_convert(lookup("DE_LU").tz if tz == "local" else tz)
+        else:
+            prices = self._prices(area, start, end, tz=tz)
+        return _to_tidy(prices) if tidy else _series_frame(prices)
+
+    def to_parquet(
+        self,
+        path: str | Path,
+        area: str,
+        start: str | pd.Timestamp,
+        end: str | pd.Timestamp,
+        **kwargs: Any,
+    ) -> Path:
+        """
+        Fetch day-ahead prices and write them to a Parquet file in one step.
+
+        The default shape is written as ``time`` (tz-aware) and ``price``
+        columns; ``tidy=True`` writes the tidy columns.
+
+        Args:
+            path (str | Path): Destination ``.parquet`` path.
+            area (str): A zone name or EIC code; ``"DE_SPLICED"`` writes the
+                German series spliced across the 2018 split.
+            start (str | pd.Timestamp): Start of the range (naive means UTC).
+            end (str | pd.Timestamp): End of the range, exclusive.
+            **kwargs (Any): ``tz`` and ``tidy``, as in :meth:`day_ahead_prices`.
+
+        Returns:
+            Path: The path that was written.
+        """
+        return write_parquet(self._frame(area, start, end, **kwargs), path)
+
+    def new_observations(
+        self,
+        existing: pd.DataFrame | str | Path,
+        area: str,
+        start: str | pd.Timestamp,
+        end: str | pd.Timestamp,
+        *,
+        include_revisions: bool = True,
+        **kwargs: Any,
+    ) -> pd.DataFrame:
+        """
+        Fetch only the prices missing from an already-extracted set.
+
+        ``existing`` is a DataFrame or a CSV path in the same shape as the fetch
+        (``time``/``price`` by default, the tidy columns with ``tidy=True``).
+        Rows are matched on their key (the timestamp, plus ``area`` in the tidy
+        shape); with ``include_revisions`` rows whose price changed are
+        returned too. This is the file-free building block of
+        :meth:`update_csv`.
+
+        Args:
+            existing (pd.DataFrame | str | Path): The prior extract or a CSV
+                path; a missing file counts as empty.
+            area (str): A zone name or EIC code (or ``"DE_SPLICED"``).
+            start (str | pd.Timestamp): Start of the range (naive means UTC).
+            end (str | pd.Timestamp): End of the range, exclusive.
+            include_revisions (bool): Also return prices that have changed.
+            **kwargs (Any): ``tz`` and ``tidy``, as in :meth:`day_ahead_prices`.
+
+        Returns:
+            pd.DataFrame: The new (and revised) rows; empty when up to date.
+        """
+        fresh = self._frame(area, start, end, **kwargs)
+        return new_rows(existing, fresh, include_revisions=include_revisions)
+
+    def update_csv(
+        self,
+        path: str | Path,
+        area: str,
+        start: str | pd.Timestamp,
+        end: str | pd.Timestamp,
+        **kwargs: Any,
+    ) -> pd.DataFrame:
+        """
+        Incrementally update a CSV of day-ahead prices.
+
+        The first run writes the full extract. Later runs read the file, fetch
+        the range again, upsert on the row key (timestamp, plus ``area`` in the
+        tidy shape), overwrite revised prices, append new rows and keep stored
+        rows outside the fetched range. If nothing changed the file is left
+        untouched.
+
+        Args:
+            path (str | Path): The CSV to create or update in place.
+            area (str): A zone name or EIC code (or ``"DE_SPLICED"``).
+            start (str | pd.Timestamp): Start of the range (naive means UTC).
+            end (str | pd.Timestamp): End of the range, exclusive.
+            **kwargs (Any): ``tz`` and ``tidy``, as in :meth:`day_ahead_prices`.
+
+        Returns:
+            pd.DataFrame: The new and revised rows (all rows on the first run);
+            empty when the file was already up to date.
+        """
+        return update_csv_file(path, self._frame(area, start, end, **kwargs))
+
+
+def _series_frame(prices: pd.Series) -> pd.DataFrame:
+    """
+    Turn a price series into a ``time``/``price`` DataFrame.
+
+    Args:
+        prices (pd.Series): Prices with a ``time`` index.
+
+    Returns:
+        pd.DataFrame: The index as a ``time`` column, then ``price``.
+    """
+    return prices.rename("price").rename_axis("time").reset_index()
+
+
+def _to_tidy(prices: pd.Series) -> pd.DataFrame:
+    """
+    Reshape a price series into the tidy long format.
+
+    Args:
+        prices (pd.Series): Prices with a tz-aware ``time`` index and the zone
+            in ``attrs["area"]``.
+
+    Returns:
+        pd.DataFrame: ``date`` (UTC, tz-naive), ``area``, ``value``, ``unit``.
+    """
+    index = pd.DatetimeIndex(prices.index)
+    stamps = index.tz_convert("UTC").tz_localize(None) if index.tz else index
+    frame = pd.DataFrame(
+        {
+            "date": stamps,
+            "area": str(prices.attrs.get("area", "")),
+            "value": prices.to_numpy(),
+            "unit": PRICE_UNIT,
+        }
+    )
+    return finish_tidy(frame, ["area"])
+
+
+def _shape(
+    prices: pd.Series, *, tidy: bool, as_polars: bool
+) -> pd.Series | pd.DataFrame | pl.DataFrame:
+    """
+    Apply the opt-in ``tidy`` and ``as_polars`` switches to a price series.
+
+    Args:
+        prices (pd.Series): The fetched prices.
+        tidy (bool): Reshape into the tidy long DataFrame.
+        as_polars (bool): Convert the result to polars.
+
+    Returns:
+        pd.Series | pd.DataFrame | pl.DataFrame: The prices in the asked shape.
+    """
+    frame = _to_tidy(prices) if tidy else None
+    if as_polars:
+        return as_polars_frame(frame if frame is not None else _series_frame(prices))
+    return frame if frame is not None else prices

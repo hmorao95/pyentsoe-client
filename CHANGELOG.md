@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ### Added
 
+- Opt-in tidy output: `tidy=True` on `day_ahead_prices` and
+  `day_ahead_prices_spliced` returns a long DataFrame with the columns `date`
+  (UTC, tz-naive), `area`, `value` and `unit` (`EUR/MWh`). The default series
+  is unchanged. CLI flag `--tidy`.
+- Opt-in polars output: `as_polars=True` returns a `polars.DataFrame`; polars is
+  an optional extra (`entsoe-api[polars]`).
+- `EntsoeClient.update_csv` and `EntsoeClient.new_observations`: incremental
+  CSV updates that upsert new and revised prices (default or tidy shape); CLI
+  command `update-csv`.
+- `EntsoeClient.to_parquet` and a `to-parquet` CLI command; `--out` also writes
+  `.parquet`. `pyarrow` is now a runtime dependency.
 - Logging: the library now logs to the `pyentsoe` logger (silent by default via
   a `NullHandler`). Requests, HTTP status and timing, cache hits, throttle
   sleeps and each yearly chunk are logged at DEBUG, retries at WARNING, and a
