@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import io
 import json
+import logging
 import runpy
+import sys
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -18,6 +20,7 @@ from email.message import Message
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+import colorlog
 import fire
 import pandas as pd
 import pytest
@@ -33,11 +36,12 @@ from pyentsoe import (
     lookup,
     parse_prices,
 )
+from pyentsoe import client as client_module
 from pyentsoe.client import year_chunks
 from pyentsoe.parse import resolution_to_offset
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterator
 
 NS = "urn:iec62325.351:tc57wg16:451-3:publicationdocument:7:3"
 FAKE_TOKEN = "00000000-test-token-0000-000000000000"  # ruff: ignore[hardcoded-password-string] - a dummy token for the fakes
@@ -532,6 +536,233 @@ def test_module_entry_point(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(fire, "Fire", lambda component, **_k: seen.append(component))
     runpy.run_module("pyentsoe", run_name="__main__")
     assert seen == [cli._Cli]
+
+
+# -- logging ---------------------------------------------------------------
+@pytest.fixture(autouse=True)
+def _reset_package_logger() -> Iterator[None]:
+    """Undo any CLI logging setup a test made, so tests stay independent."""
+    yield
+    log = logging.getLogger("pyentsoe")
+    for handler in list(log.handlers):
+        if getattr(handler, cli._CLI_HANDLER_FLAG, False):
+            log.removeHandler(handler)
+            handler.close()
+    log.setLevel(logging.NOTSET)
+
+
+def test_request_logs_without_the_token(
+    fake_api: list[dict[str, str]], caplog: pytest.LogCaptureFixture
+) -> None:
+    """Request, status and chunk lines are logged, and the token never is."""
+    canary = "11111111-canary-0000-000000000000"
+    client = EntsoeClient(canary, throttle=0.5)
+    with caplog.at_level(logging.DEBUG, logger="pyentsoe"):
+        client.day_ahead_prices("ES", "2015-01-01", "2017-01-01")
+    assert "GET https://web-api.tp.entsoe.eu/api documentType=A44" in caplog.text
+    assert "HTTP 200 in" in caplog.text
+    assert "HTTP 400 in" in caplog.text
+    assert "ES: chunk 1 of 2 (2015-01-01 to 2016-01-01), 2 prices" in caplog.text
+    assert "ES: chunk 2 of 2 (2016-01-01 to 2017-01-01), no data" in caplog.text
+    assert "Throttling: sleeping 0.500s" in caplog.text
+    assert "Fetched 2 day-ahead prices for ES in 2 chunk(s)" in caplog.text
+    assert canary not in caplog.text
+
+
+def test_cache_hit_is_logged(
+    fake_api: list[dict[str, str]], tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A chunk served from the disk cache says so at DEBUG."""
+    client = EntsoeClient(FAKE_TOKEN, cache_dir=tmp_path, throttle=0)
+    client.day_ahead_prices("PT", "2020-01-01", "2020-01-02")
+    with caplog.at_level(logging.DEBUG, logger="pyentsoe"):
+        client.day_ahead_prices("PT", "2020-01-01", "2020-01-02")
+    assert "Cache hit: A44_" in caplog.text
+
+
+def test_retries_are_logged_without_the_token(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Each retry is a WARNING naming the reason; a URL in it is redacted."""
+    canary = "22222222-canary-0000-000000000000"
+    url = f"https://example.invalid/?securityToken={canary}"
+    monkeypatch.setattr(
+        "urllib.request.urlopen",
+        failing_urlopen(
+            http_error(url, 503, b""), urllib.error.URLError(f"reset at {url}")
+        ),
+    )
+    with caplog.at_level(logging.WARNING, logger="pyentsoe"):
+        EntsoeClient(canary, max_retries=2).day_ahead_prices(
+            "FR", "2020-01-01", "2020-01-02"
+        )
+    assert "HTTP 503; retrying in 1.0s (attempt 2 of 3)" in caplog.text
+    assert "Network error: reset at" in caplog.text
+    assert canary not in caplog.text
+
+
+@pytest.mark.parametrize("logger_name", ["urllib3.connectionpool", "pyentsoe"])
+def test_logged_urls_are_redacted(
+    logger_name: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A URL with the token in the query comes out masked."""
+    canary = "33333333-canary-0000-000000000000"
+    EntsoeClient(canary)
+    with caplog.at_level(logging.DEBUG, logger=logger_name):
+        logging.getLogger(logger_name).info(
+            "GET https://web-api.tp.entsoe.eu/api?securityToken=%s", canary
+        )
+    assert canary not in caplog.text
+    assert "securityToken=***" in caplog.text
+
+
+def test_redaction_masks_registered_token_outside_urls(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A registered token is masked even when it is not in a query string."""
+    canary = "44444444-canary-0000-000000000000"
+    EntsoeClient(canary)
+    with caplog.at_level(logging.DEBUG, logger="pyentsoe"):
+        logging.getLogger("pyentsoe").debug("oops, token was %s", canary)
+    assert canary not in caplog.text
+    assert "oops, token was ***" in caplog.text
+
+
+def test_short_tokens_are_not_registered() -> None:
+    """A tiny token is not masked as plain text, which would mangle other words."""
+    EntsoeClient("k")
+    assert "k" not in client_module._REDACT_FILTER.secrets
+
+
+def test_cli_write_is_logged(
+    cli_facade: cli._Cli, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Writing an extract is reported at INFO."""
+    with caplog.at_level(logging.INFO, logger="pyentsoe"):
+        fire.Fire(
+            cli_facade,
+            command=[
+                "day-ahead-prices",
+                "PT",
+                "2020-01-01",
+                "2020-01-02",
+                "--out",
+                "pt.csv",
+            ],
+        )
+    assert f"Wrote 2 rows to {Path('outputs') / 'pt.csv'}" in caplog.text
+
+
+def test_configure_logging_rejects_unknown_level() -> None:
+    """A misspelled level is a clear error, not a silent default."""
+    with pytest.raises(ValueError, match="log_level must be one of"):
+        cli._configure_logging("loud")
+
+
+def test_configure_logging_does_not_stack_handlers() -> None:
+    """Reconfiguring replaces the CLI handlers instead of adding more."""
+    cli._configure_logging("INFO")
+    cli._configure_logging("DEBUG")
+    log = logging.getLogger("pyentsoe")
+    ours = [h for h in log.handlers if getattr(h, cli._CLI_HANDLER_FLAG, False)]
+    assert len(ours) == 1
+    assert log.level == logging.DEBUG
+
+
+def test_configure_logging_console_goes_to_stderr(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Console log lines go to stderr so stdout stays pipeable."""
+    cli._configure_logging("INFO")
+    logging.getLogger("pyentsoe").info("hello from the log")
+    captured = capsys.readouterr()
+    assert "hello from the log" in captured.err
+    assert "hello from the log" not in captured.out
+
+
+def test_configure_logging_file_gets_debug(tmp_path: Path) -> None:
+    """The log file records DEBUG lines even when the console is quieter."""
+    log_file = tmp_path / "run.log"
+    cli._configure_logging("WARNING", str(log_file))
+    logging.getLogger("pyentsoe").debug("detail for the file")
+    text = log_file.read_text(encoding="utf-8")
+    assert "pyentsoe - DEBUG - detail for the file" in text
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        ["--log-level", "info", "areas"],
+        ["areas", "--log-level", "info"],
+    ],
+)
+def test_cli_log_level_flag(
+    command: list[str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    """--log-level works before or after the subcommand."""
+    out = fire.Fire(cli._Cli, command=command)
+    assert "10YPT-REN------W" in out
+    assert logging.getLogger("pyentsoe").level == logging.INFO
+    assert "INFO" not in capsys.readouterr().out
+
+
+def test_cli_bare_log_file_goes_to_outputs(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A bare --log-file name is written into ``outputs/``."""
+    monkeypatch.chdir(tmp_path)
+    fire.Fire(cli._Cli, command=["areas", "--log-file", "run.log"])
+    logging.getLogger("pyentsoe").debug("into the file")
+    assert "into the file" in (tmp_path / "outputs" / "run.log").read_text("utf-8")
+
+
+def _raise_kaboom() -> None:
+    """Raise an error, so a test can log a real traceback."""
+    msg = "kaboom"
+    raise RuntimeError(msg)
+
+
+def test_log_file_traceback_has_no_color(tmp_path: Path) -> None:
+    """A traceback colored on the console is written plain to the log file."""
+    log_file = tmp_path / "run.log"
+    cli._configure_logging("DEBUG", str(log_file))
+    log = logging.getLogger("pyentsoe")
+    for handler in log.handlers:
+        if isinstance(handler.formatter, colorlog.ColoredFormatter):
+            handler.formatter.force_color = True
+    try:
+        _raise_kaboom()
+    except RuntimeError as exc:
+        log.debug("Command failed", exc_info=exc)
+    text = log_file.read_text(encoding="utf-8")
+    assert "RuntimeError: kaboom" in text
+    assert "\x1b[" not in text
+
+
+def test_main_writes_traceback_to_log_file(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """On an expected error the log file keeps the full traceback."""
+    log_file = tmp_path / "entsoe.log"
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "pyentsoe",
+            "--log-file",
+            str(log_file),
+            "day-ahead-prices",
+            "FR",
+            "2020-01-01",
+            "2020-01-02",
+        ],
+    )
+    monkeypatch.delenv("ENTSOE_API_TOKEN", raising=False)
+    with pytest.raises(SystemExit):
+        cli.main()
+    text = log_file.read_text(encoding="utf-8")
+    assert "Command failed" in text
+    assert "Traceback" in text
 
 
 # -- metadata --------------------------------------------------------------

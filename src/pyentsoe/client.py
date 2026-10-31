@@ -12,7 +12,9 @@ it to disk (cache files are keyed by query, not by token).
 from __future__ import annotations
 
 import itertools
+import logging
 import os
+import re
 import time
 import urllib.error
 import urllib.parse
@@ -35,6 +37,77 @@ TOKEN_ENV = "ENTSOE_API_TOKEN"  # ruff: ignore[hardcoded-password-string] - the 
 _RETRY_CODES = (429, 500, 502, 503, 504)
 _HTTP_BAD_REQUEST = 400
 _HTTP_UNAUTHORIZED = 401
+
+# The package logger. As a library it only emits records; the NullHandler keeps
+# them silent until an application (or the CLI, see ``cli._configure_logging``)
+# attaches a handler, e.g. ``logging.getLogger("pyentsoe").setLevel("DEBUG")``.
+_log = logging.getLogger("pyentsoe")
+_log.addHandler(logging.NullHandler())
+
+# Matches the token's query parameter in a logged URL; group 1 keeps the name.
+_TOKEN_PARAM = re.compile(r"(securityToken=)[^&\s\"']+")
+
+# Tokens shorter than this are not registered for plain-text masking: replacing
+# a tiny string everywhere would mangle unrelated text. Real ENTSO-E tokens are
+# 36-character UUIDs, and the pattern above still masks short ones in URLs.
+_MIN_SECRET_LENGTH = 8
+
+
+class _RedactKeyFilter(logging.Filter):
+    """
+    Remove registered tokens from log records.
+
+    The token travels in the query string. The client itself never logs it,
+    and ``urllib.request`` does not log URLs, but this filter sits on the
+    package logger (and on ``urllib3.connectionpool``, in case an application
+    routes the same URLs through it) as a safety net: any
+    ``securityToken=<value>`` query parameter is masked by pattern, and every
+    registered token is masked wherever it appears. Records are never dropped,
+    only their text changes.
+    """
+
+    def __init__(self) -> None:
+        """Start with no registered tokens."""
+        super().__init__()
+        self.secrets: set[str] = set()
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        """
+        Redact registered tokens from a record's message.
+
+        Args:
+            record (logging.LogRecord): The record about to be emitted.
+
+        Returns:
+            bool: Always ``True``: the record is kept, only its text changes.
+        """
+        message = record.getMessage()
+        cleaned = _TOKEN_PARAM.sub(r"\1***", message)
+        for secret in self.secrets:
+            cleaned = cleaned.replace(secret, "***")
+        if cleaned != message:
+            # Freeze the cleaned text so later formatting cannot re-insert it.
+            record.msg, record.args = cleaned, ()
+        return True
+
+
+# One filter instance for the process; every token a client uses is registered
+# on it (see ``_register_secret``).
+_REDACT_FILTER = _RedactKeyFilter()
+for _name in ("urllib3.connectionpool", "pyentsoe"):
+    logging.getLogger(_name).addFilter(_REDACT_FILTER)
+
+
+def _register_secret(token: str | None) -> None:
+    """
+    Register a token with the redaction filter.
+
+    Args:
+        token (str | None): The token to scrub from logs; ``None`` or a token
+            shorter than ``_MIN_SECRET_LENGTH`` is ignored.
+    """
+    if token and len(token) >= _MIN_SECRET_LENGTH:
+        _REDACT_FILTER.secrets.add(token)
 
 
 def _utc(value: str | pd.Timestamp) -> pd.Timestamp:
@@ -126,6 +199,7 @@ class EntsoeClient:
             ValueError: If ``base_url`` is not an ``http`` or ``https`` URL.
         """
         self._token = token or os.environ.get(TOKEN_ENV)
+        _register_secret(self._token)
         self.base_url = base_url.rstrip("/")
         if urllib.parse.urlsplit(self.base_url).scheme not in {"http", "https"}:
             msg = f"base_url must be an http(s) URL, got {base_url!r}"
@@ -185,23 +259,35 @@ class EntsoeClient:
         if self.cache_dir and cache_key:
             cache_file = self.cache_dir / f"{cache_key}.xml"
             if cache_file.exists():
+                _log.debug("Cache hit: %s", cache_file.name)
                 return cache_file.read_bytes()
         query = urllib.parse.urlencode({"securityToken": self._token, **params})
         # __init__ allows only http(s) base URLs.
         request = urllib.request.Request(f"{self.base_url}?{query}")  # ruff: ignore[suspicious-url-open-usage]
+        # Log the parameters we chose, never the token.
+        _log.debug("GET %s %s", self.base_url, urllib.parse.urlencode(params))
         payload = self._fetch(request)
         if cache_file is not None:
             cache_file.write_bytes(payload)
         return payload
 
-    def _backoff(self, attempt: int) -> None:
+    def _backoff(self, attempt: int, reason: str) -> None:
         """
-        Sleep before retry number ``attempt + 1``.
+        Sleep before retry number ``attempt + 1``, logging why at WARNING.
 
         Args:
             attempt (int): The zero-based attempt that just failed.
+            reason (str): What went wrong, e.g. ``HTTP 503``.
         """
-        time.sleep(self.retry_backoff**attempt)
+        delay = self.retry_backoff**attempt
+        _log.warning(
+            "%s; retrying in %.1fs (attempt %d of %d)",
+            reason,
+            delay,
+            attempt + 2,
+            self.max_retries + 1,
+        )
+        time.sleep(delay)
 
     def _fetch(self, request: urllib.request.Request) -> bytes:
         """
@@ -221,12 +307,15 @@ class EntsoeClient:
         """
         last: Exception | None = None
         for attempt in range(self.max_retries + 1):
+            started = time.monotonic()
             try:
                 with urllib.request.urlopen(  # ruff: ignore[suspicious-url-open-usage] - __init__ allows only http(s)
                     request, timeout=self.timeout
                 ) as response:
                     payload: bytes = response.read()
+                    status = getattr(response, "status", 200)
             except urllib.error.HTTPError as exc:
+                _log.debug("HTTP %s in %.2fs", exc.code, time.monotonic() - started)
                 body = exc.read()
                 if exc.code == _HTTP_UNAUTHORIZED:
                     msg = "ENTSO-E rejected the token (HTTP 401)."
@@ -234,19 +323,26 @@ class EntsoeClient:
                 if exc.code == _HTTP_BAD_REQUEST and body:
                     raise_for_acknowledgement(body)
                 if exc.code in _RETRY_CODES and attempt < self.max_retries:
-                    self._backoff(attempt)
+                    self._backoff(attempt, f"HTTP {exc.code}")
                     last = exc
                     continue
                 msg = f"ENTSO-E returned HTTP {exc.code}"
                 raise EntsoeHTTPError(msg) from None
             except urllib.error.URLError as exc:
                 if attempt < self.max_retries:
-                    self._backoff(attempt)
+                    self._backoff(attempt, self._redact(f"Network error: {exc.reason}"))
                     last = exc
                     continue
                 msg = self._redact(f"ENTSO-E request failed: {exc.reason}")
                 raise EntsoeError(msg) from None
+            _log.debug(
+                "HTTP %s in %.2fs, %d bytes",
+                status,
+                time.monotonic() - started,
+                len(payload),
+            )
             if self.throttle:
+                _log.debug("Throttling: sleeping %.3fs", self.throttle)
                 time.sleep(self.throttle)
             return payload
         msg = self._redact(f"ENTSO-E request failed after retries: {last}")
@@ -288,7 +384,8 @@ class EntsoeClient:
             msg = "end must be after start"
             raise ValueError(msg)
         parts: list[pd.Series] = []
-        for chunk_lo, chunk_hi in year_chunks(lo, hi):
+        chunks = year_chunks(lo, hi)
+        for number, (chunk_lo, chunk_hi) in enumerate(chunks, start=1):
             params = {
                 "documentType": "A44",
                 "in_Domain": info.code,
@@ -298,15 +395,39 @@ class EntsoeClient:
             }
             key = f"A44_{info.code}_{_api_time(chunk_lo)}_{_api_time(chunk_hi)}"
             try:
-                parts.append(parse_prices(self.raw(params, cache_key=key)))
+                part = parse_prices(self.raw(params, cache_key=key))
             except NoMatchingDataError:
+                _log.debug(
+                    "%s: chunk %d of %d (%s to %s), no data",
+                    area,
+                    number,
+                    len(chunks),
+                    chunk_lo.date(),
+                    chunk_hi.date(),
+                )
                 continue
+            _log.debug(
+                "%s: chunk %d of %d (%s to %s), %d prices",
+                area,
+                number,
+                len(chunks),
+                chunk_lo.date(),
+                chunk_hi.date(),
+                len(part),
+            )
+            parts.append(part)
         if not parts:
             msg = f"No day-ahead prices for {area} in [{lo}, {hi})."
             raise NoMatchingDataError(msg)
         prices: pd.Series = pd.concat(parts).sort_index()
         prices = prices[~prices.index.duplicated(keep="first")]
         prices = prices[(prices.index >= lo) & (prices.index < hi)]
+        _log.info(
+            "Fetched %d day-ahead prices for %s in %d chunk(s)",
+            len(prices),
+            area,
+            len(chunks),
+        )
         prices.attrs["area"] = area
         if tz:
             prices = prices.tz_convert(info.tz if tz == "local" else tz)

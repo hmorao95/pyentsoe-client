@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ### Added
 
+- Logging: the library now logs to the `pyentsoe` logger (silent by default via
+  a `NullHandler`). Requests, HTTP status and timing, cache hits, throttle
+  sleeps and each yearly chunk are logged at DEBUG, retries at WARNING, and a
+  summary per fetch and per CLI file write at INFO.
+- CLI flags `--log-level` (colored console output on stderr, via `colorlog`) and
+  `--log-file` (appends a full DEBUG log with timestamps), accepted with any
+  command. On a failed command the traceback goes to the log.
+- The token is masked as `***` in log records from the `pyentsoe` and
+  `urllib3.connectionpool` loggers.
 - A python-fire command-line interface: the `pyentsoe` console script and
   `python -m pyentsoe`, with `areas`, `day-ahead-prices` and
   `day-ahead-prices-spliced` subcommands. `--out` writes CSV or JSON (a bare

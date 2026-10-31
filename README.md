@@ -108,6 +108,38 @@ A bare output filename is written under `outputs/`; `.json` writes JSON, any
 other suffix CSV. The command line reads the token only from `ENTSOE_API_TOKEN`,
 so it never ends up in your shell history.
 
+## Logging
+
+The library logs to the `pyentsoe` logger and stays silent until you attach a
+handler. Requests (parameters only), HTTP status and timing, cache hits,
+throttle sleeps and each yearly chunk go out at `DEBUG`; retries at `WARNING`;
+one summary line per fetch (and per file the CLI writes) at `INFO`. The token is
+never logged: it is left out of the package's own lines, and any
+`securityToken=` value or registered token that reaches the `pyentsoe` or
+`urllib3.connectionpool` loggers is masked as `***`.
+
+```python
+import logging
+
+logging.basicConfig(format="%(asctime)s %(name)s %(levelname)s %(message)s")
+logging.getLogger("pyentsoe").setLevel(logging.INFO)
+```
+
+On the command line, two flags work with any command (before or after it):
+
+```bash
+# Colored log lines on stderr; stdout keeps only the command's output
+uv run pyentsoe day-ahead-prices PT 2024-03-01 2024-04-01 --log-level info
+
+# Also append a full DEBUG log with timestamps (bare names go to outputs/)
+uv run pyentsoe --log-file entsoe.log day-ahead-prices-spliced 2015-01-01 2026-01-01 --out de.csv
+```
+
+`--log-level` takes `debug`, `info`, `warning` (the default, which keeps the
+CLI quiet) or `error`. When a command fails, the short error is printed as before
+and the full traceback goes to the log (visible with `--log-level debug`, always
+kept in `--log-file`).
+
 ## Development
 
 See [AGENTS.md](AGENTS.md) for the quality gate (ruff, codespell, deptry,

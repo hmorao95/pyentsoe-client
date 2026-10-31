@@ -8,6 +8,7 @@ variable, never from a command-line flag, so it does not land in shell history.
 
 from __future__ import annotations
 
+import logging
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -19,6 +20,111 @@ from pyentsoe.exceptions import EntsoeError
 if TYPE_CHECKING:
     import pandas as pd
 
+_log = logging.getLogger("pyentsoe")
+
+# Levels accepted by the CLI's ``--log-level`` flag.
+_LOG_LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR")
+
+# Marks the handlers the CLI installs, so reconfiguring replaces them instead of
+# stacking duplicates.
+_CLI_HANDLER_FLAG = "_pyentsoe_cli_handler"
+
+
+class _PlainFormatter(logging.Formatter):
+    """
+    A file formatter that always renders tracebacks without color.
+
+    ``logging`` caches a record's formatted traceback in ``exc_text`` for the
+    next handler. The colored console formatter (on Python 3.13+) renders it
+    with ANSI color codes, which would then leak into the log file; this
+    formatter ignores the cache and formats the traceback itself.
+    """
+
+    def format(self, record: logging.LogRecord) -> str:
+        """
+        Format a record, re-rendering any traceback as plain text.
+
+        Args:
+            record (logging.LogRecord): The record to format.
+
+        Returns:
+            str: The formatted line(s).
+        """
+        cached, record.exc_text = record.exc_text, None
+        try:
+            return super().format(record)
+        finally:
+            record.exc_text = cached
+
+
+def _configure_logging(
+    level: str = "WARNING", log_file: str | Path | None = None
+) -> None:
+    """
+    Attach the CLI's console (and optional file) handlers to the package logger.
+
+    Only the command line calls this; the library itself never configures
+    logging. The console handler writes colored records to stderr, so stdout
+    keeps only the command's output and can still be piped. The file handler,
+    when requested, appends every record down to DEBUG with full timestamps,
+    whatever the console level. Calling it again replaces the handlers it added
+    earlier rather than stacking duplicates.
+
+    Args:
+        level (str): Console threshold, one of ``DEBUG``, ``INFO``, ``WARNING``
+            or ``ERROR`` (case-insensitive).
+        log_file (str | Path | None): Path of a log file to append to, or
+            ``None`` for console logging only.
+
+    Raises:
+        ValueError: If ``level`` is not one of the accepted names.
+    """
+    # Imported lazily, like fire: only the CLI needs colored output.
+    import colorlog
+
+    name = str(level).upper()
+    if name not in _LOG_LEVELS:
+        msg = f"log_level must be one of {', '.join(_LOG_LEVELS)}, got {level!r}."
+        raise ValueError(msg)
+    console_level = getattr(logging, name)
+
+    # Drop the handlers a previous call installed, keep anything else.
+    for handler in list(_log.handlers):
+        if getattr(handler, _CLI_HANDLER_FLAG, False):
+            _log.removeHandler(handler)
+            handler.close()
+
+    console = colorlog.StreamHandler(sys.stderr)
+    console.setLevel(console_level)
+    console.setFormatter(
+        colorlog.ColoredFormatter(
+            "%(log_color)s%(asctime)s - %(levelname)s%(reset)s %(message)s",
+            datefmt="%H:%M:%S",
+            log_colors={
+                "DEBUG": "cyan",
+                "INFO": "green",
+                "WARNING": "yellow",
+                "ERROR": "red",
+                "CRITICAL": "red,bg_white",
+            },
+        )
+    )
+    handlers: list[logging.Handler] = [console]
+
+    if log_file:
+        file_handler = logging.FileHandler(log_file, mode="a", encoding="utf-8")
+        file_handler.setLevel(logging.DEBUG)
+        file_handler.setFormatter(
+            _PlainFormatter("%(asctime)s - %(name)s - %(levelname)s - %(message)s")
+        )
+        handlers.append(file_handler)
+
+    for handler in handlers:
+        setattr(handler, _CLI_HANDLER_FLAG, True)
+        _log.addHandler(handler)
+    # The logger must pass the most verbose level any handler wants.
+    _log.setLevel(logging.DEBUG if log_file else console_level)
+
 
 class _Cli:
     """
@@ -27,15 +133,29 @@ class _Cli:
     Each public method becomes a subcommand. Series are returned as text;
     ``--out`` writes them to a file instead and returns a status line. A bare
     output filename is written into ``outputs/``.
+
+    The constructor's parameters become global flags, accepted with any
+    command: ``--cache-dir``, ``--log-level`` and ``--log-file``.
     """
 
-    def __init__(self, cache_dir: str | None = None) -> None:
+    def __init__(
+        self,
+        cache_dir: str | None = None,
+        log_level: str = "WARNING",
+        log_file: str | None = None,
+    ) -> None:
         """
-        Initialise the facade; tests replace ``_client`` with a stubbed client.
+        Set up CLI logging and the client; tests replace ``_client`` with a stub.
 
         Args:
             cache_dir (str | None): Cache raw XML responses in this folder.
+            log_level (str): Console log threshold: ``DEBUG``, ``INFO``,
+                ``WARNING`` (default, quiet) or ``ERROR``. Log lines go to
+                stderr, so command output on stdout stays clean.
+            log_file (str | None): Append a full DEBUG log with timestamps to
+                this file. A bare filename is written into ``outputs/``.
         """
+        _configure_logging(log_level, self._resolve_out(log_file) if log_file else None)
         self._client = EntsoeClient(cache_dir=cache_dir)
 
     @staticmethod
@@ -74,6 +194,7 @@ class _Cli:
             prices.to_json(path, date_format="iso")
         else:
             prices.to_csv(path)
+        _log.info("Wrote %d rows to %s", len(prices), path)
         return f"Wrote {len(prices):,} rows -> {path}"
 
     @staticmethod
@@ -145,6 +266,9 @@ def main() -> None:
     try:
         fire.Fire(_Cli, name="pyentsoe")
     except (EntsoeError, KeyError, ValueError) as exc:
+        # The traceback still goes to the log (shown with --log-level DEBUG and
+        # always written to --log-file).
+        _log.debug("Command failed", exc_info=True)
         sys.stderr.write(f"Error: {exc}\n")
         raise SystemExit(1) from exc
 

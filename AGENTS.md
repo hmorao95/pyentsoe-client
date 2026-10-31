@@ -82,7 +82,8 @@ wrong for a case, add a narrowly-scoped ignore with a comment explaining why.
   `pyentsoe.parse.parse_xml`.
 - **Secrets**: the token travels as the `securityToken` query parameter, so it
   is never logged, written to a file, included in a cache filename or accepted
-  as a CLI flag, and every error message passes through `_redact`. Keep it that
+  as a CLI flag, every error message passes through `_redact`, and log records
+  pass through `_RedactKeyFilter` (pattern plus registered tokens). Keep it that
   way, and test it.
 - **Line length**: formatter targets 88; `E501` allows up to 150.
 
