@@ -62,7 +62,11 @@ uv run interrogate -c pyproject.toml src tests         # docstring coverage >= 9
 uv run mypy                                             # strict
 uv run ty check
 uv run pytest                                           # also checks pyproject == CITATION
+uv sync --group docs && uv run sphinx-build -W --keep-going -b html docs docs/_build/html  # docs build
 ```
+
+The docs build (warnings are errors) runs in `.github/workflows/docs.yml`; the
+site is built and uploaded as an artifact, not deployed.
 
 Do not weaken the gate to make it pass. Fix the code, or if a rule is genuinely
 wrong for a case, add a narrowly-scoped ignore with a comment explaining why.

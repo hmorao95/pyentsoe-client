@@ -1,0 +1,162 @@
+# Usage
+
+## Day-ahead prices
+
+{py:meth}`~pyentsoe.EntsoeClient.day_ahead_prices` returns a zone's day-ahead
+prices in EUR/MWh as a pandas series with a UTC index;
+{py:meth}`~pyentsoe.EntsoeClient.day_ahead_prices_spliced` joins the German
+zones across the 2018 bidding-zone split.
+
+```python
+from pyentsoe import EntsoeClient
+
+client = EntsoeClient(cache_dir="data/raw/entsoe")  # reads ENTSOE_API_TOKEN
+
+# Hourly (15-minute from late 2025) prices, EUR/MWh, UTC index.
+pt = client.day_ahead_prices("PT", "2015-01-01", "2026-01-01")
+
+# Local time instead of UTC.
+fr = client.day_ahead_prices("FR", "2024-01-01", "2024-02-01", tz="local")
+
+# Germany across the 2018 bidding-zone split (DE-AT-LU before, DE-LU after).
+de = client.day_ahead_prices_spliced("2015-01-01", "2026-01-01")
+
+# Monthly means.
+pt_monthly = pt.resample("MS").mean()
+```
+
+Area names follow `entsoe-py` (`"DE_LU"`, `"IT_NORD"`, `"IE_SEM"` and so on); see
+{py:data}`pyentsoe.AREAS` and {py:func}`pyentsoe.lookup`. A raw 16-character
+EIC code also works. A runnable script is in `examples/quickstart.py` in the
+repository.
+
+## What the client handles
+
+- **Year limit.** Longer ranges are split at UTC new years.
+- **Omitted points.** Curve type A03 drops a point when its price equals the
+  previous one. The parser fills these forward, so the series sits on a full grid.
+- **Mixed resolution.** Hourly and 15-minute periods are both parsed; resample to
+  a common frequency before comparing zones.
+- **Several auction results.** When a document carries more than one
+  classification sequence for the same hours, only sequence 1 is kept.
+- **Empty periods.** A "no matching data" answer (reason code 999) inside a long
+  range is skipped. If the whole range is empty,
+  {py:class}`~pyentsoe.NoMatchingDataError` is raised.
+- **German zone split.** `day_ahead_prices_spliced` joins DE-AT-LU (before
+  2018-10-01) and DE-LU (after) into one German series.
+
+## Retries, throttling and caching
+
+HTTP 429 and 5xx are retried with exponential backoff, a small throttle keeps
+calls below the limit of 400 a minute, and raw responses can be cached on disk
+for reproducibility. The knobs are keyword arguments of
+{py:class}`~pyentsoe.EntsoeClient`: `max_retries`, `retry_backoff`, `throttle`,
+`timeout` and `cache_dir` (no cache unless given; one file per area and chunk).
+On the command line, `--cache-dir` turns the cache on.
+
+## Tidy output
+
+`tidy=True` (opt-in; the default series is unchanged) returns a long DataFrame
+with exactly the columns `date`, `area`, `value` and `unit`, the same shape as
+the author's other API wrappers, so extracts can be stacked:
+
+```python
+tidy = client.day_ahead_prices("PT", "2024-01-01", "2024-02-01", tidy=True)
+```
+
+`date` is the start of each delivery period in **UTC, without a time zone**
+(the tz-aware index is converted to UTC and the zone dropped; `tz` is ignored in
+this shape). `area` is the zone name or EIC code you passed (`DE_LU` for the
+spliced German series), `value` is float64 and `unit` is `EUR/MWh`.
+
+## Polars
+
+`as_polars=True` returns a `polars.DataFrame` (with `tidy=True` too). polars is
+an optional extra: `uv add "entsoe-api[polars] @ git+https://github.com/hmorao95/entsoe-api.git"`
+or `pip install "entsoe-api[polars]"`. Without `tidy` the polars frame has the
+columns `time` and `price`.
+
+## Incremental updates
+
+{py:meth}`~pyentsoe.EntsoeClient.update_csv` keeps a CSV current: the first run
+writes the full extract, later runs fetch the range again and upsert on the row
+key (the timestamp, plus `area` in the tidy shape). Revised prices are
+overwritten, new hours appended, and rows outside the fetched range kept. It
+returns only the new or revised rows, and leaves the file untouched when nothing
+changed. {py:meth}`~pyentsoe.EntsoeClient.new_observations` is the file-free
+version: it compares a DataFrame (or CSV path) with a fresh pull.
+
+```python
+client.update_csv("pt.csv", "PT", "2024-01-01", "2026-01-01")
+client.update_csv("pt_tidy.csv", "PT", "2024-01-01", "2026-01-01", tidy=True)
+delta = client.new_observations("pt.csv", "PT", "2025-01-01", "2026-01-01")
+```
+
+Pass `"DE_SPLICED"` as the area to any of the file methods for the spliced
+German series.
+
+## Parquet
+
+```python
+client.to_parquet("pt.parquet", "PT", "2024-01-01", "2025-01-01")  # time, price
+client.to_parquet("pt_tidy.parquet", "PT", "2024-01-01", "2025-01-01", tidy=True)
+```
+
+## Command line
+
+```bash
+uv run pyentsoe areas
+uv run pyentsoe day-ahead-prices PT 2024-03-01 2024-04-01
+uv run pyentsoe day-ahead-prices FR 2024-01-01 2024-02-01 --tz local --out fr.csv
+uv run pyentsoe day-ahead-prices-spliced 2015-01-01 2026-01-01 --out de.json
+uv run pyentsoe --cache-dir .cache/entsoe day-ahead-prices ES 2024-01-01 2024-02-01
+uv run pyentsoe day-ahead-prices PT 2024-01-01 2024-02-01 --tidy --out pt.parquet
+uv run pyentsoe to-parquet pt.parquet PT 2024-01-01 2025-01-01 --tidy
+uv run pyentsoe update-csv pt.csv PT 2024-01-01 2026-01-01
+uv run python -m pyentsoe --help
+```
+
+A bare output filename is written under `outputs/`; `.json` writes JSON,
+`.parquet` Parquet, any other suffix CSV. `--tidy` switches any data command to
+the tidy columns. The command line reads the token only from `ENTSOE_API_TOKEN`,
+so it never ends up in your shell history.
+
+## Logging
+
+The library logs to the `pyentsoe` logger and stays silent until you attach a
+handler. Requests (parameters only), HTTP status and timing, cache hits,
+throttle sleeps and each yearly chunk go out at `DEBUG`; retries at `WARNING`;
+one summary line per fetch (and per file the CLI writes) at `INFO`. The token is
+never logged: it is left out of the package's own lines, and any
+`securityToken=` value or registered token that reaches the package's loggers
+is masked as `***`.
+
+```python
+import logging
+
+logging.basicConfig(format="%(asctime)s %(name)s %(levelname)s %(message)s")
+logging.getLogger("pyentsoe").setLevel(logging.INFO)
+```
+
+On the command line, two flags work with any command (before or after it):
+
+```bash
+# Colored log lines on stderr; stdout keeps only the command's output
+uv run pyentsoe day-ahead-prices PT 2024-03-01 2024-04-01 --log-level info
+
+# Also append a full DEBUG log with timestamps (bare names go to outputs/)
+uv run pyentsoe --log-file entsoe.log day-ahead-prices-spliced 2015-01-01 2026-01-01 --out de.csv
+```
+
+`--log-level` takes `debug`, `info`, `warning` (the default, which keeps the
+CLI quiet) or `error`. When a command fails, the short error is printed as before
+and the full traceback goes to the log (visible with `--log-level debug`, always
+kept in `--log-file`).
+
+## Errors
+
+Every error derives from {py:class}`~pyentsoe.EntsoeError`:
+{py:class}`~pyentsoe.EntsoeAuthError` when the token is missing or rejected,
+{py:class}`~pyentsoe.EntsoeHTTPError` when an HTTP error survives the retries,
+and {py:class}`~pyentsoe.NoMatchingDataError` when the API has no data for the
+whole query.
