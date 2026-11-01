@@ -66,6 +66,9 @@ and this project adheres to [Semantic Versioning](https://semver.org).
   imports.
 - `EntsoeClient` now rejects a `base_url` that is not `http` or `https` with a
   `ValueError` (other schemes never worked against the API).
+- CI fails when test coverage drops below 97%: `fail_under = 97` in
+  `[tool.coverage.report]`, which `uv run pytest` enforces (coverage was
+  99.81% when the threshold was set).
 - HTTP now goes through `requests` instead of `urllib.request`, the same stack
   as the author's other API wrappers. `requests` is a new runtime dependency.
   The public API, return types, exceptions, error messages, retries and
