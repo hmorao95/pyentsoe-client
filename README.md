@@ -93,6 +93,19 @@ Area names follow `entsoe-py` (`"DE_LU"`, `"IT_NORD"`, `"IE_SEM"` and so on); se
 `pyentsoe.AREAS`. A raw 16-character EIC code also works. A runnable script is in
 [`examples/quickstart.py`](examples/quickstart.py).
 
+### Date ranges
+
+`start` and `end` are read as UTC when they carry no time zone. A date or
+timestamp `end` is exclusive: `("2024-01-01", "2024-02-01")` is all of January.
+An `end` given as a year, quarter or month covers that whole period, so
+`("2023", "2023")` is all of 2023, `("2024-01", "2024-03")` runs through
+2024-03-31 and `("2024", "2024-Q2")` through 2024-06-30. A `start` at that
+precision begins on the period's first day.
+
+```python
+y2023 = client.day_ahead_prices("PT", "2023", "2023")  # 2023-01-01 to 2023-12-31
+```
+
 ### Tidy output
 
 `tidy=True` (opt-in; the default series is unchanged) returns a long DataFrame
@@ -145,6 +158,7 @@ client.to_parquet("pt_tidy.parquet", "PT", "2024-01-01", "2025-01-01", tidy=True
 ```bash
 uv run pyentsoe areas
 uv run pyentsoe day-ahead-prices PT 2024-03-01 2024-04-01
+uv run pyentsoe day-ahead-prices PT 2023 2023 --out pt2023.csv  # all of 2023
 uv run pyentsoe day-ahead-prices FR 2024-01-01 2024-02-01 --tz local --out fr.csv
 uv run pyentsoe day-ahead-prices-spliced 2015-01-01 2026-01-01 --out de.json
 uv run pyentsoe --cache-dir .cache/entsoe day-ahead-prices ES 2024-01-01 2024-02-01
@@ -166,8 +180,9 @@ handler. Requests (parameters only), HTTP status and timing, cache hits,
 throttle sleeps and each yearly chunk go out at `DEBUG`; retries at `WARNING`;
 one summary line per fetch (and per file the CLI writes) at `INFO`. The token is
 never logged: it is left out of the package's own lines, and any
-`securityToken=` value or registered token that reaches the `pyentsoe` or
-`urllib3.connectionpool` loggers is masked as `***`.
+`securityToken=` value or registered token that reaches the `pyentsoe`,
+`urllib3.connectionpool` or `urllib3.util.retry` loggers is masked as `***`
+(urllib3, which `requests` uses, logs every request URL at `DEBUG`).
 
 ```python
 import logging
@@ -195,8 +210,8 @@ kept in `--log-file`).
 
 See [AGENTS.md](AGENTS.md) for the quality gate (ruff, codespell, deptry,
 interrogate, strict mypy, ty and pytest), which CI runs on every push. The tests
-replace `urllib.request.urlopen` with canned XML documents and never call the
-API.
+intercept `requests` with [`responses`](https://github.com/getsentry/responses)
+and serve canned XML documents; they never call the API.
 
 ## Citation
 

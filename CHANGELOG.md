@@ -60,5 +60,31 @@ and this project adheres to [Semantic Versioning](https://semver.org).
   imports.
 - `EntsoeClient` now rejects a `base_url` that is not `http` or `https` with a
   `ValueError` (other schemes never worked against the API).
+- HTTP now goes through `requests` instead of `urllib.request`, the same stack
+  as the author's other API wrappers. `requests` is a new runtime dependency.
+  The public API, return types, exceptions, error messages, retries and
+  backoff, throttle, cache and log lines are unchanged.
+  - `EntsoeClient(session=...)` takes a pre-configured `requests.Session`
+    (proxies, adapters, pooling), used exactly as passed. Otherwise the client
+    creates one that sends `User-Agent: entsoe-api
+    (+https://github.com/hmorao95/entsoe-api)`; before, urllib's default
+    `Python-urllib/3.x` was sent.
+  - Retries now cover `requests` connection errors, timeouts (including read
+    timeouts) and truncated bodies; any other `requests` failure is an
+    `EntsoeError` without a retry, with the token removed.
+  - urllib3, which `requests` uses, logs every request URL (query string
+    included) at `DEBUG`. The token-masking filter now also sits on
+    `urllib3.util.retry`, next to `urllib3.connectionpool` and `pyentsoe`.
+
+### Fixed
+
+- An `end` given as a year, quarter or month now covers that whole period
+  (start and end are inclusive periods): `day_ahead_prices("PT", "2023",
+  "2023")` and `pyentsoe day-ahead-prices PT 2023 2023` return all of 2023
+  instead of failing with "end must be after start", and `end="2023-06"` runs
+  through 2023-06-30 (the exclusive upper bound is the start of the next
+  period). A date or timestamp `end` is still the exclusive upper instant.
+  This applies to every method that takes `start`/`end`, including the spliced
+  German series, the file writers and the CLI.
 
 [Unreleased]: https://github.com/hmorao95/entsoe-api/commits/main

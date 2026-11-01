@@ -1,29 +1,27 @@
 """
 Offline tests for :mod:`pyentsoe`.
 
-The network is replaced by canned XML documents: ``urllib.request.urlopen`` is
-monkeypatched, so every code path below :meth:`EntsoeClient.raw` runs for real
-and no test ever calls the API.
+The network is replaced by canned XML documents: an autouse ``responses`` mock
+intercepts every ``requests`` call (an unregistered URL fails), so every code
+path down to the session runs for real and no test ever calls the API.
 """
 
 from __future__ import annotations
 
-import io
 import json
 import logging
 import runpy
 import sys
-import urllib.error
 import urllib.parse
-import urllib.request
-from email.message import Message
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import colorlog
 import fire
 import pandas as pd
 import pytest
+import requests
+import responses
 
 import pyentsoe
 from pyentsoe import (
@@ -43,6 +41,9 @@ from pyentsoe.parse import resolution_to_offset
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
+
+#: A canned answer: an HTTP status and body, or an exception to raise.
+Outcome = tuple[int, bytes] | Exception
 
 NS = "urn:iec62325.351:tc57wg16:451-3:publicationdocument:7:3"
 FAKE_TOKEN = "00000000-test-token-0000-000000000000"  # ruff: ignore[hardcoded-password-string] - a dummy token for the fakes
@@ -91,11 +92,6 @@ ACK_OTHER = (
 )
 
 
-def http_error(url: str, code: int, body: bytes) -> urllib.error.HTTPError:
-    """Build an ``HTTPError`` carrying ``body``."""
-    return urllib.error.HTTPError(url, code, "error", Message(), io.BytesIO(body))
-
-
 def day_document(start: pd.Timestamp) -> bytes:
     """Two hourly prices starting at ``start``, both equal to its year."""
     end = start + pd.Timedelta(hours=2)
@@ -111,50 +107,74 @@ def day_document(start: pd.Timestamp) -> bytes:
     )
 
 
-# urlopen returns a context manager that yields the response; io.BytesIO is one
-# (``__enter__`` returns the buffer, ``__exit__`` closes it).
-FakeResponse = io.BytesIO
-
-
 @pytest.fixture(autouse=True)
 def no_sleep(monkeypatch: pytest.MonkeyPatch) -> None:
     """Make retries and throttling instant."""
     monkeypatch.setattr("time.sleep", lambda _seconds: None)
 
 
+@pytest.fixture(autouse=True)
+def api() -> Iterator[responses.RequestsMock]:
+    """Intercept every ``requests`` call; an unregistered URL raises, never leaves."""
+    with responses.RequestsMock(assert_all_requests_are_fired=False) as mock:
+        yield mock
+
+
+def query_of(request: requests.PreparedRequest) -> dict[str, str]:
+    """Return a request's query parameters as a dict."""
+    return dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(str(request.url)).query))
+
+
+def request_kwargs(call: responses.Call) -> dict[str, Any]:
+    """Return the keyword arguments ``requests`` passed to the adapter."""
+    kwargs: dict[str, Any] = vars(call.request)["req_kwargs"]
+    return kwargs
+
+
+def serve(
+    api: responses.RequestsMock, handler: Callable[[dict[str, str]], Outcome]
+) -> None:
+    """Answer every GET of the API with ``handler(query)``, re-registering."""
+
+    def callback(
+        request: requests.PreparedRequest,
+    ) -> tuple[int, dict[str, str], bytes]:
+        outcome = handler(query_of(request))
+        if isinstance(outcome, Exception):
+            raise outcome
+        status, body = outcome
+        return status, {}, body
+
+    api.reset()
+    api.add_callback(responses.GET, client_module.DEFAULT_BASE_URL, callback=callback)
+
+
 @pytest.fixture
-def fake_api(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, str]]:
+def fake_api(api: responses.RequestsMock) -> list[dict[str, str]]:
     """Serve one hourly day per request, keyed on periodStart; record queries."""
     calls: list[dict[str, str]] = []
 
-    def urlopen(
-        request: urllib.request.Request, timeout: float | None = None
-    ) -> FakeResponse:
-        query = dict(
-            urllib.parse.parse_qsl(urllib.parse.urlsplit(request.full_url).query)
-        )
+    def handler(query: dict[str, str]) -> Outcome:
         calls.append(query)
         start = pd.Timestamp(query["periodStart"], tz="UTC")
         if start.year == 2016:
-            raise http_error(request.full_url, 400, ACK_999)
-        return FakeResponse(day_document(start))
+            return 400, ACK_999
+        return 200, day_document(start)
 
-    monkeypatch.setattr("urllib.request.urlopen", urlopen)
+    serve(api, handler)
     return calls
 
 
-def failing_urlopen(*errors: Exception) -> Callable[..., FakeResponse]:
-    """Return a fake ``urlopen`` that raises ``errors`` in turn, then succeeds."""
-    queue = list(errors)
+def failing(api: responses.RequestsMock, *outcomes: Outcome) -> None:
+    """Answer with ``outcomes`` in turn (statuses or exceptions), then succeed."""
+    queue = list(outcomes)
 
-    def urlopen(
-        request: urllib.request.Request, timeout: float | None = None
-    ) -> FakeResponse:
+    def handler(_query: dict[str, str]) -> Outcome:
         if queue:
-            raise queue.pop(0)
-        return FakeResponse(day_document(pd.Timestamp("2020-01-01", tz="UTC")))
+            return queue.pop(0)
+        return 200, day_document(pd.Timestamp("2020-01-01", tz="UTC"))
 
-    return urlopen
+    serve(api, handler)
 
 
 # -- parsing ---------------------------------------------------------------
@@ -374,31 +394,25 @@ def test_spliced_germany_uses_old_zone_before_split(
     assert prices.attrs["area"] == "DE_LU"
 
 
-def test_errors_do_not_leak_token(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_errors_do_not_leak_token(api: responses.RequestsMock) -> None:
     """A network error message has the token removed."""
 
-    def urlopen(
-        request: urllib.request.Request, timeout: float | None = None
-    ) -> FakeResponse:
-        msg = f"cannot reach {request.full_url}"
-        raise urllib.error.URLError(msg)
+    def callback(
+        request: requests.PreparedRequest,
+    ) -> tuple[int, dict[str, str], bytes]:
+        msg = f"cannot reach {request.url}"
+        raise requests.ConnectionError(msg)
 
-    monkeypatch.setattr("urllib.request.urlopen", urlopen)
+    api.add_callback(responses.GET, client_module.DEFAULT_BASE_URL, callback=callback)
     client = EntsoeClient(FAKE_TOKEN, max_retries=0, throttle=0)
     with pytest.raises(EntsoeError) as info:
         client.day_ahead_prices("FR", "2020-01-01", "2020-01-02")
     assert FAKE_TOKEN not in str(info.value)
 
 
-def test_http_401_is_auth_error(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_http_401_is_auth_error(api: responses.RequestsMock) -> None:
     """HTTP 401 means a rejected token, reported without the token."""
-
-    def urlopen(
-        request: urllib.request.Request, timeout: float | None = None
-    ) -> FakeResponse:
-        raise http_error(request.full_url, 401, b"")
-
-    monkeypatch.setattr("urllib.request.urlopen", urlopen)
+    serve(api, lambda _query: (401, b""))
     with pytest.raises(EntsoeAuthError) as info:
         EntsoeClient(FAKE_TOKEN, throttle=0).day_ahead_prices(
             "FR", "2020-01-01", "2020-01-02"
@@ -406,23 +420,18 @@ def test_http_401_is_auth_error(monkeypatch: pytest.MonkeyPatch) -> None:
     assert FAKE_TOKEN not in str(info.value)
 
 
-def test_transient_errors_are_retried(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_transient_errors_are_retried(api: responses.RequestsMock) -> None:
     """HTTP 503 and a network error are retried until the request succeeds."""
-    url = "https://example.invalid"
-    monkeypatch.setattr(
-        "urllib.request.urlopen",
-        failing_urlopen(http_error(url, 503, b""), urllib.error.URLError("reset")),
-    )
+    failing(api, (503, b""), requests.ConnectionError("reset"))
     prices = EntsoeClient(FAKE_TOKEN, max_retries=2).day_ahead_prices(
         "FR", "2020-01-01", "2020-01-02"
     )
     assert len(prices) == 2
 
 
-def test_http_error_after_retries(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_http_error_after_retries(api: responses.RequestsMock) -> None:
     """A persistent 5xx ends in EntsoeHTTPError."""
-    error = http_error("https://example.invalid", 500, b"")
-    monkeypatch.setattr("urllib.request.urlopen", failing_urlopen(error, error))
+    failing(api, (500, b""), (500, b""))
     with pytest.raises(EntsoeHTTPError, match="HTTP 500"):
         EntsoeClient(FAKE_TOKEN, max_retries=1).day_ahead_prices(
             "FR", "2020-01-01", "2020-01-02"
@@ -432,10 +441,9 @@ def test_http_error_after_retries(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.mark.parametrize(
     "body", [b"not xml", ACK_OTHER], ids=["not-xml", "acknowledgement"]
 )
-def test_http_400_bodies(monkeypatch: pytest.MonkeyPatch, body: bytes) -> None:
+def test_http_400_bodies(api: responses.RequestsMock, body: bytes) -> None:
     """A 400 reports its acknowledgement, or a plain HTTP error if it has none."""
-    error = http_error("https://example.invalid", 400, body)
-    monkeypatch.setattr("urllib.request.urlopen", failing_urlopen(error))
+    failing(api, (400, body))
     with pytest.raises(EntsoeError) as info:
         EntsoeClient(FAKE_TOKEN).day_ahead_prices("FR", "2020-01-01", "2020-01-02")
     expected = EntsoeHTTPError if body == b"not xml" else EntsoeError
@@ -447,6 +455,184 @@ def test_retry_loop_without_attempts_reports_failure() -> None:
     client = EntsoeClient(FAKE_TOKEN, max_retries=-1)
     with pytest.raises(EntsoeError, match="after retries"):
         client.day_ahead_prices("FR", "2020-01-01", "2020-01-02")
+
+
+# -- transport (requests) --------------------------------------------------
+def test_default_session_sends_package_user_agent(
+    fake_api: list[dict[str, str]], api: responses.RequestsMock
+) -> None:
+    """The session the client creates sends the package User-Agent."""
+    client = EntsoeClient(FAKE_TOKEN, throttle=0)
+    assert isinstance(client.session, requests.Session)
+    client.day_ahead_prices("FR", "2020-01-01", "2020-01-02")
+    sent = api.calls[0].request.headers["User-Agent"]
+    assert sent == client_module._USER_AGENT
+    assert sent.startswith("entsoe-api")
+
+
+def test_caller_session_is_used_as_passed(
+    fake_api: list[dict[str, str]], api: responses.RequestsMock
+) -> None:
+    """A caller's session sends the request, and its headers are left alone."""
+    session = requests.Session()
+    session.headers["User-Agent"] = "my-app/1.0"
+    session.headers["X-Trace"] = "abc"
+    client = EntsoeClient(FAKE_TOKEN, throttle=0, session=session)
+    assert client.session is session
+    client.day_ahead_prices("FR", "2020-01-01", "2020-01-02")
+    sent = api.calls[0].request.headers
+    assert sent["User-Agent"] == "my-app/1.0"
+    assert sent["X-Trace"] == "abc"
+    assert session.headers["User-Agent"] == "my-app/1.0"
+    assert fake_api[0]["securityToken"] == FAKE_TOKEN
+
+
+def test_timeout_is_passed_to_requests(
+    fake_api: list[dict[str, str]], api: responses.RequestsMock
+) -> None:
+    """The client's timeout reaches every request."""
+    EntsoeClient(FAKE_TOKEN, timeout=7.5, throttle=0).day_ahead_prices(
+        "FR", "2020-01-01", "2020-01-02"
+    )
+    assert request_kwargs(api.calls[0])["timeout"] == pytest.approx(7.5)
+
+
+def test_query_string_matches_the_old_encoding(
+    fake_api: list[dict[str, str]], api: responses.RequestsMock
+) -> None:
+    """The token comes first, then the parameters, urlencoded as before."""
+    EntsoeClient(FAKE_TOKEN, throttle=0).day_ahead_prices(
+        "FR", "2020-01-01", "2020-01-02"
+    )
+    query = urllib.parse.urlsplit(str(api.calls[0].request.url)).query
+    expected = urllib.parse.urlencode(
+        {
+            "securityToken": FAKE_TOKEN,
+            "documentType": "A44",
+            "in_Domain": lookup("FR").code,
+            "out_Domain": lookup("FR").code,
+            "periodStart": "202001010000",
+            "periodEnd": "202001020000",
+        }
+    )
+    assert query == expected
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        requests.ConnectionError("connection reset"),
+        requests.Timeout("read timed out"),
+        requests.exceptions.ChunkedEncodingError("body cut off"),
+    ],
+    ids=["connection", "timeout", "chunked"],
+)
+def test_requests_network_errors_are_retried(
+    api: responses.RequestsMock,
+    caplog: pytest.LogCaptureFixture,
+    error: requests.RequestException,
+) -> None:
+    """Connection, timeout and truncated-body errors are retried with a WARNING."""
+    failing(api, error)
+    with caplog.at_level(logging.WARNING, logger="pyentsoe"):
+        prices = EntsoeClient(FAKE_TOKEN, max_retries=1).day_ahead_prices(
+            "FR", "2020-01-01", "2020-01-02"
+        )
+    assert len(prices) == 2
+    assert len(api.calls) == 2
+    assert f"Network error: {error}; retrying in 1.0s (attempt 2 of 2)" in caplog.text
+
+
+def test_network_error_after_retries_is_redacted(api: responses.RequestsMock) -> None:
+    """A network error that outlasts the retries is an EntsoeError without the token."""
+    url = f"{client_module.DEFAULT_BASE_URL}?securityToken={FAKE_TOKEN}"
+    error = requests.ConnectionError(f"Max retries exceeded with url: {url}")
+    failing(api, error, error)
+    with pytest.raises(EntsoeError, match="ENTSO-E request failed") as info:
+        EntsoeClient(FAKE_TOKEN, max_retries=1).day_ahead_prices(
+            "FR", "2020-01-01", "2020-01-02"
+        )
+    assert FAKE_TOKEN not in str(info.value)
+    assert len(api.calls) == 2
+
+
+def test_other_request_errors_are_not_retried(api: responses.RequestsMock) -> None:
+    """Any other requests failure is an EntsoeError at once, token removed."""
+    failing(api, requests.TooManyRedirects(f"redirect loop with {FAKE_TOKEN}"))
+    with pytest.raises(EntsoeError, match="redirect loop") as info:
+        EntsoeClient(FAKE_TOKEN, max_retries=3).day_ahead_prices(
+            "FR", "2020-01-01", "2020-01-02"
+        )
+    assert type(info.value) is EntsoeError
+    assert FAKE_TOKEN not in str(info.value)
+    assert len(api.calls) == 1
+
+
+def test_unregistered_request_never_leaves(api: responses.RequestsMock) -> None:
+    """With nothing registered, the mock refuses the call instead of the network."""
+    with pytest.raises(EntsoeError, match="request failed"):
+        EntsoeClient(FAKE_TOKEN, max_retries=0).day_ahead_prices(
+            "FR", "2020-01-01", "2020-01-02"
+        )
+
+
+# -- date ranges: an end at year, quarter or month precision is inclusive ---
+@pytest.mark.parametrize(
+    ("end", "bound"),
+    [
+        ("2023", "2024-01-01"),
+        (" 2023 ", "2024-01-01"),
+        ("2023-Q2", "2023-07-01"),
+        ("2023Q2", "2023-07-01"),
+        ("2023q4", "2024-01-01"),
+        ("2023-06", "2023-07-01"),
+        ("2024-02", "2024-03-01"),
+        ("2023-12", "2024-01-01"),
+        ("2023-06-30", "2023-06-30"),
+        ("2023-06-30T12:00", "2023-06-30T12:00"),
+        (pd.Timestamp("2023-06-30T22:00+00:00"), "2023-06-30T22:00"),
+    ],
+)
+def test_end_bound(end: str | pd.Timestamp, bound: str) -> None:
+    """A period end runs to the start of the next period; instants are kept."""
+    assert client_module._end_utc(end) == pd.Timestamp(bound, tz="UTC")
+
+
+def test_year_start_and_end_cover_the_whole_year(
+    fake_api: list[dict[str, str]],
+) -> None:
+    """``("2023", "2023")`` is all of 2023 rather than an empty range."""
+    EntsoeClient(FAKE_TOKEN, throttle=0).day_ahead_prices("FR", "2023", "2023")
+    assert [(c["periodStart"], c["periodEnd"]) for c in fake_api] == [
+        ("202301010000", "202401010000")
+    ]
+
+
+def test_month_end_covers_the_whole_month(fake_api: list[dict[str, str]]) -> None:
+    """A month end includes that month's last day."""
+    EntsoeClient(FAKE_TOKEN, throttle=0).day_ahead_prices("FR", "2023-01", "2023-06")
+    assert fake_api[0]["periodStart"] == "202301010000"
+    assert fake_api[0]["periodEnd"] == "202307010000"
+
+
+def test_explicit_end_stays_exclusive(fake_api: list[dict[str, str]]) -> None:
+    """A full date end is still the exclusive upper instant."""
+    EntsoeClient(FAKE_TOKEN, throttle=0).day_ahead_prices(
+        "FR", "2023-01-01", "2023-06-30"
+    )
+    assert fake_api[0]["periodEnd"] == "202306300000"
+
+
+def test_spliced_year_end_covers_the_whole_year(
+    fake_api: list[dict[str, str]],
+) -> None:
+    """The spliced German series honours a year end too."""
+    EntsoeClient(FAKE_TOKEN, throttle=0).day_ahead_prices_spliced("2018", "2018")
+    assert [c["in_Domain"] for c in fake_api] == [
+        lookup("DE_AT_LU").code,
+        lookup("DE_LU").code,
+    ]
+    assert fake_api[-1]["periodEnd"] == "201901010000"
 
 
 # -- command line ----------------------------------------------------------
@@ -513,6 +699,16 @@ def test_cli_prices_print_and_write(cli_facade: cli._Cli, tmp_path: Path) -> Non
         ],
     )
     assert nested.exists()
+
+
+def test_cli_year_range_is_the_whole_year(
+    cli_facade: cli._Cli, fake_api: list[dict[str, str]]
+) -> None:
+    """``day-ahead-prices PT 2023 2023`` fetches all of 2023 (fire passes ints)."""
+    out = fire.Fire(cli_facade, command=["day-ahead-prices", "PT", "2023", "2023"])
+    assert "2023" in out
+    assert fake_api[0]["periodStart"] == "202301010000"
+    assert fake_api[0]["periodEnd"] == "202401010000"
 
 
 def test_main_turns_errors_into_exit_code(
@@ -582,17 +778,12 @@ def test_cache_hit_is_logged(
 
 
 def test_retries_are_logged_without_the_token(
-    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    api: responses.RequestsMock, caplog: pytest.LogCaptureFixture
 ) -> None:
     """Each retry is a WARNING naming the reason; a URL in it is redacted."""
     canary = "22222222-canary-0000-000000000000"
     url = f"https://example.invalid/?securityToken={canary}"
-    monkeypatch.setattr(
-        "urllib.request.urlopen",
-        failing_urlopen(
-            http_error(url, 503, b""), urllib.error.URLError(f"reset at {url}")
-        ),
-    )
+    failing(api, (503, b""), requests.ConnectionError(f"reset at {url}"))
     with caplog.at_level(logging.WARNING, logger="pyentsoe"):
         EntsoeClient(canary, max_retries=2).day_ahead_prices(
             "FR", "2020-01-01", "2020-01-02"
@@ -602,7 +793,9 @@ def test_retries_are_logged_without_the_token(
     assert canary not in caplog.text
 
 
-@pytest.mark.parametrize("logger_name", ["urllib3.connectionpool", "pyentsoe"])
+@pytest.mark.parametrize(
+    "logger_name", ["urllib3.connectionpool", "urllib3.util.retry", "pyentsoe"]
+)
 def test_logged_urls_are_redacted(
     logger_name: str, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -615,6 +808,29 @@ def test_logged_urls_are_redacted(
         )
     assert canary not in caplog.text
     assert "securityToken=***" in caplog.text
+
+
+def test_urllib3_debug_request_line_is_masked(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """urllib3's own DEBUG request line, with the token in the URL, is masked."""
+    canary = "55555555-canary-0000-000000000000"
+    EntsoeClient(canary)
+    with caplog.at_level(logging.DEBUG, logger="urllib3.connectionpool"):
+        # The exact call urllib3's connection pool makes for every request.
+        logging.getLogger("urllib3.connectionpool").debug(
+            '%s://%s:%s "%s %s %s" %s %s',
+            "https",
+            "web-api.tp.entsoe.eu",
+            443,
+            "GET",
+            f"/api?securityToken={canary}&documentType=A44",
+            "HTTP/1.1",
+            200,
+            None,
+        )
+    assert canary not in caplog.text
+    assert '"GET /api?securityToken=***&documentType=A44 HTTP/1.1" 200' in caplog.text
 
 
 def test_redaction_masks_registered_token_outside_urls(
@@ -780,13 +996,11 @@ def test_version_matches_citation_and_package() -> None:
 
 # -- tidy, polars, parquet and incremental updates ------------------------
 @pytest.fixture
-def price_api(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+def price_api(api: responses.RequestsMock) -> list[float]:
     """Serve hourly prices from 2020-01-01T00:00Z taken from a mutable list."""
     values: list[float] = [10.0, 20.0, 30.0]
 
-    def urlopen(
-        request: urllib.request.Request, timeout: float | None = None
-    ) -> FakeResponse:
+    def handler(_query: dict[str, str]) -> Outcome:
         start = pd.Timestamp("2020-01-01T00:00Z")
         end = start + pd.Timedelta(hours=len(values))
         points = list(enumerate(values, start=1))
@@ -800,9 +1014,9 @@ def price_api(monkeypatch: pytest.MonkeyPatch) -> list[float]:
                 )
             )
         )
-        return FakeResponse(xml)
+        return 200, xml
 
-    monkeypatch.setattr("urllib.request.urlopen", urlopen)
+    serve(api, handler)
     return values
 
 

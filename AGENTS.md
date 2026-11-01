@@ -79,21 +79,29 @@ wrong for a case, add a narrowly-scoped ignore with a comment explaining why.
 - **Exceptions**: assign the message to a `msg` variable, then `raise` (ruff
   `EM`). Library errors derive from `EntsoeError`.
 - **HTTP**: every request goes through `EntsoeClient.raw` and `_fetch`
-  (`urllib.request.urlopen`), which handle the token, caching, throttling,
-  retries and the API's acknowledgement errors. XML is parsed only through
-  `pyentsoe.parse.parse_xml`.
+  (`requests`, via the client's `session`: one it creates with the package
+  User-Agent, or a caller's `session=` used as passed), which handle the token,
+  caching, throttling, retries and the API's acknowledgement errors. The retry
+  loop is the wrapper's own (it logs the WARNING lines); do not mount a urllib3
+  `Retry` on the session. XML is parsed only through `pyentsoe.parse.parse_xml`.
+- **Date ranges**: `start`/`end` are inclusive periods. A date or timestamp
+  `end` is the exclusive upper instant; a year, quarter or month `end` covers
+  that whole period (`_end_utc`), so `--start 2023 --end 2023` is all of 2023.
 - **Secrets**: the token travels as the `securityToken` query parameter, so it
   is never logged, written to a file, included in a cache filename or accepted
   as a CLI flag, every error message passes through `_redact`, and log records
-  pass through `_RedactKeyFilter` (pattern plus registered tokens). Keep it that
-  way, and test it.
+  pass through `_RedactKeyFilter` (pattern plus registered tokens), which sits
+  on `pyentsoe`, `urllib3.connectionpool` and `urllib3.util.retry` (urllib3
+  logs full request URLs at DEBUG). Keep it that way, and test it.
 - **Line length**: formatter targets 88; `E501` allows up to 150.
 
 ## Tests
 
-- Never hit the network. Monkeypatch `urllib.request.urlopen` with the fakes in
-  `tests/test_client.py` (`fake_api`, `failing_urlopen`, `FakeResponse`); build
-  XML with `document`, `time_series` and `period`. `time.sleep` is stubbed.
+- Never hit the network. An autouse `responses.RequestsMock` fixture (`api` in
+  `tests/test_client.py`) intercepts every `requests` call, and an unregistered
+  URL fails. Serve answers with the fakes there (`fake_api`, `serve`,
+  `failing`); build XML with `document`, `time_series` and `period`.
+  `time.sleep` is stubbed.
 - CLI tests drive fire directly: `fire.Fire(cli, command=[...])`.
 - Add tests for every new behavior; keep coverage healthy.
 

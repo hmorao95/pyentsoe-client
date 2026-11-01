@@ -18,6 +18,7 @@ dependencies = [
     "fire>=0.6",
     "colorlog>=6.8",
     "pyarrow>=15.0",
+    "requests>=2.34.2",
 ]
 
 [project.urls]
@@ -46,11 +47,13 @@ dev = [
     "pytest>=8.1",
     "pytest-cov>=5.0",
     "pytest-sugar>=1.0",
+    "responses>=0.26.3",
 ]
 typing = [
     "pandas-stubs>=2.0",
     "polars[rtcompat]>=1.0",
     "ty>=0.0.1a1",
+    "types-requests>=2.33.0.20261030",
 ]
 
 [tool.uv]
@@ -83,7 +86,7 @@ skip = "*.lock,.git,.venv,*.csv,*.xlsx,*.xml"
 [tool.interrogate]
 verbose = 2
 fail-under = 95
-# Nested closures (the fake urlopen test doubles) are implementation detail.
+# Nested closures (the fake HTTP callbacks in the tests) are implementation detail.
 ignore-nested-functions = true
 # @overload stubs only refine return types; the implementation below them
 # carries the docstring (same setting as esios-api and ree-apidatos-api).
@@ -175,7 +178,7 @@ ignore = [
 
 [tool.ruff.lint.per-file-ignores]
 "tests/*" = [
-    "unused-function-argument", # fake urlopen doubles mirror urlopen's signature
+    "unused-function-argument", # fake HTTP callbacks mirror the responses callback signature
     "assert",   # assert is how pytest checks
     "private-member-access", # tests reach into private helpers on purpose
     "magic-value-comparison",# magic values are the expected results

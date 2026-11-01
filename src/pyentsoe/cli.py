@@ -234,7 +234,8 @@ class _Cli:
         Args:
             area (str): A zone name (see ``areas``) or an EIC code.
             start (str): Start date, e.g. ``2024-01-01`` (UTC).
-            end (str): End date, exclusive.
+            end (str): End date, exclusive; a year, quarter or month (``2023``,
+                ``2023-Q2``, ``2023-06``) covers that whole period.
             tz (str | None): Index time zone; ``local`` uses the zone's time.
             out (str | None): Write here instead of printing (CSV, ``.json``
                 or ``.parquet``).
@@ -257,7 +258,8 @@ class _Cli:
 
         Args:
             start (str): Start date, e.g. ``2015-01-01`` (UTC).
-            end (str): End date, exclusive.
+            end (str): End date, exclusive; a year, quarter or month (``2023``,
+                ``2023-Q2``, ``2023-06``) covers that whole period.
             out (str | None): Write here instead of printing (CSV, ``.json``
                 or ``.parquet``).
             tidy (bool): Use the tidy columns ``date`` (UTC), ``area``,
@@ -288,7 +290,8 @@ class _Cli:
             area (str): A zone name, an EIC code, or ``DE_SPLICED`` for the
                 German series spliced across the 2018 split.
             start (str): Start date, e.g. ``2024-01-01`` (UTC).
-            end (str): End date, exclusive.
+            end (str): End date, exclusive; a year, quarter or month (``2023``,
+                ``2023-Q2``, ``2023-06``) covers that whole period.
             tz (str | None): Time zone of the ``time`` column (default shape).
             tidy (bool): Write the tidy columns instead.
 
@@ -318,7 +321,8 @@ class _Cli:
                 ``outputs/``.
             area (str): A zone name, an EIC code, or ``DE_SPLICED``.
             start (str): Start date, e.g. ``2024-01-01`` (UTC).
-            end (str): End date, exclusive.
+            end (str): End date, exclusive; a year, quarter or month (``2023``,
+                ``2023-Q2``, ``2023-06``) covers that whole period.
             tz (str | None): Time zone of the ``time`` column (default shape).
             tidy (bool): Use the tidy columns instead.
 
