@@ -4,24 +4,31 @@ Private helpers for the opt-in outputs and the incremental CSV updates.
 The client's data methods call :func:`finish_tidy` and :func:`as_polars` at the
 end, and :meth:`~pyentsoe.EntsoeClient.update_csv` and
 :meth:`~pyentsoe.EntsoeClient.new_observations` are thin wrappers over
-:func:`update_csv_file` and :func:`new_rows`. The logic follows ``eia-api``, so
-the wrappers behave alike and their files can be combined.
+:func:`update_csv_file` and :func:`new_rows`. The tidy shape, polars conversion
+and file writing come from ``wrapkit``, shared with the other API wrappers.
+
+The incremental helpers stay here: the default shape's ``time`` key is
+timezone-aware, so stored and fresh rows are compared in UTC, which keeps rows
+written in local time (with changing UTC offsets) matching.
 """
 
 from __future__ import annotations
 
-import logging
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pandas as pd
+from wrapkit.frames import as_polars as _as_polars
+from wrapkit.frames import tidy_frame
+from wrapkit.io import write_frame
+from wrapkit.log import package_logger
 
 if TYPE_CHECKING:
-    from collections.abc import Hashable, Sequence
+    from collections.abc import Hashable
 
     import polars as pl
 
-_log = logging.getLogger("pyentsoe")
+_log = package_logger("pyentsoe")
 
 #: Distribution name, quoted in the missing-polars hint.
 _DIST = "entsoe-api"
@@ -33,6 +40,11 @@ VALUE_COLUMNS = ("price", "value")
 #: Text written for a timestamp key when comparing rows.
 _KEY_TIME_FORMAT = "%Y-%m-%dT%H:%M:%S"
 
+#: Give a long frame the tidy column order, dtypes and sort order: exactly
+#: ``date``, the dimensions, ``value`` (float64) and ``unit`` (string), sorted by
+#: the dimensions then ``date``.
+finish_tidy = tidy_frame
+
 
 def as_polars(frame: pd.DataFrame) -> pl.DataFrame:
     """
@@ -42,39 +54,10 @@ def as_polars(frame: pd.DataFrame) -> pl.DataFrame:
         frame (pd.DataFrame): The frame to convert.
 
     Returns:
-        pl.DataFrame: The same rows and columns as a polars DataFrame.
-
-    Raises:
-        ImportError: If polars is not installed.
+        pl.DataFrame: The same rows and columns as a polars DataFrame; an
+        ``ImportError`` naming the ``polars`` extra if polars is missing.
     """
-    try:
-        import polars as pl  # Optional extra, imported on demand.
-    except ImportError as exc:
-        msg = f'polars is not installed; install it with pip install "{_DIST}[polars]"'
-        raise ImportError(msg) from exc
-    return pl.from_pandas(frame)
-
-
-def finish_tidy(frame: pd.DataFrame, dims: Sequence[str]) -> pd.DataFrame:
-    """
-    Give a long frame the tidy column order, dtypes and sort order.
-
-    Args:
-        frame (pd.DataFrame): Rows with ``date`` (tz-naive), the dimension
-            columns, ``value`` and ``unit``.
-        dims (Sequence[str]): The dimension columns, in order.
-
-    Returns:
-        pd.DataFrame: Exactly ``date``, the dimensions, ``value`` (float64) and
-        ``unit`` (string), sorted by the dimensions then ``date``.
-    """
-    frame = frame.reset_index(drop=True)
-    out = pd.DataFrame({"date": pd.to_datetime(frame["date"]).astype("datetime64[ns]")})
-    for dim in dims:
-        out[dim] = frame[dim].astype("string")
-    out["value"] = pd.to_numeric(frame["value"], errors="coerce").astype("float64")
-    out["unit"] = frame["unit"].astype(pd.StringDtype())
-    return out.sort_values([*dims, "date"], kind="stable").reset_index(drop=True)
+    return _as_polars(frame, _DIST)
 
 
 def write_parquet(frame: pd.DataFrame, path: str | Path) -> Path:
@@ -88,10 +71,9 @@ def write_parquet(frame: pd.DataFrame, path: str | Path) -> Path:
     Returns:
         Path: The path that was written.
     """
-    path = Path(path)
-    frame.to_parquet(path, index=False)
-    _log.info("Wrote %d rows to %s", len(frame), path)
-    return path
+    written = write_frame(frame, path, "parquet")
+    _log.info("Wrote %d rows to %s", len(frame), written)
+    return written
 
 
 # -- incremental updates ----------------------------------------------------

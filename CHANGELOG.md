@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ### Changed
 
+- The shared plumbing now comes from
+  [`wrapkit`](https://github.com/hmorao95/wrapkit) v0.1.0, a new runtime
+  dependency installed from GitHub by tag: logging, token redaction, the CLI
+  runner, the tidy shape, polars conversion, Parquet writing and the
+  end-of-period rule. `fire` and `colorlog` arrive through it, and the pandas
+  floor is now 2.2. The public API, outputs and messages are unchanged.
+- `--tidy` now works before the command as well as after it.
+- An `end` written as `202306` now means June 2023, like `2023-06`.
 - `pre-commit` is no longer a dev dependency: run the hooks with
   `uvx pre-commit` (for example `uvx pre-commit install`). This drops
   `virtualenv` and `filelock` from `uv.lock`; filelock has no patched release

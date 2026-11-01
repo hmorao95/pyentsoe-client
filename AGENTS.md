@@ -21,13 +21,21 @@ Layout:
   - `parse.py`: XML parsing (`parse_prices`, acknowledgements, resolutions).
   - `areas.py`: bidding-zone names and EIC codes (`AREAS`, `lookup`).
   - `_frames.py`: private helpers for the tidy/polars outputs, Parquet and
-    the incremental CSV updates (`update_csv`, `new_observations`).
+    the incremental CSV updates (`update_csv`, `new_observations`). The
+    incremental helpers are the wrapper's own: they compare the tz-aware
+    `time` key in UTC.
   - `exceptions.py`: the `EntsoeError` hierarchy.
   - `cli.py`: the fire CLI (`_Cli`, `main`).
   - `__init__.py` re-exports the public API; `__main__.py` enables `python -m`.
 - `tests/`: offline pytest suite (no API calls).
 - `examples/`: runnable scripts; linted and type-checked like the package.
 - `outputs/`: default destination for CLI extracts (gitignored).
+
+Shared plumbing comes from [`wrapkit`](https://github.com/hmorao95/wrapkit),
+pinned by git tag in `pyproject.toml`: the package logger and token redaction,
+CLI logging and the `main()` runner, the tidy shape, polars conversion, file
+writing and the end-of-period rule. Fix shared bugs there, release a tag, then
+bump the pin here.
 
 ## Setup
 
@@ -96,9 +104,10 @@ wrong for a case, add a narrowly-scoped ignore with a comment explaining why.
 - **Secrets**: the token travels as the `securityToken` query parameter, so it
   is never logged, written to a file, included in a cache filename or accepted
   as a CLI flag, every error message passes through `_redact`, and log records
-  pass through `_RedactKeyFilter` (pattern plus registered tokens), which sits
-  on `pyentsoe`, `urllib3.connectionpool` and `urllib3.util.retry` (urllib3
-  logs full request URLs at DEBUG). Keep it that way, and test it.
+  pass through `_REDACT_FILTER` (a `wrapkit.log.RedactFilter`: the
+  `securityToken` pattern plus registered tokens), which sits on `pyentsoe`,
+  `urllib3.connectionpool` and `urllib3.util.retry` (urllib3 logs full request
+  URLs at DEBUG). Keep it that way, and test it.
 - **Line length**: formatter targets 88; `E501` allows up to 150.
 
 ## Tests

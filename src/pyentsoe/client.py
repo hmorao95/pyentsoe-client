@@ -13,9 +13,7 @@ Requests go through a :class:`requests.Session`.
 from __future__ import annotations
 
 import itertools
-import logging
 import os
-import re
 import time
 import urllib.parse
 from pathlib import Path
@@ -23,6 +21,8 @@ from typing import TYPE_CHECKING, Any, Literal, overload
 
 import pandas as pd
 import requests
+from wrapkit.frames import period_end
+from wrapkit.log import RedactFilter, package_logger
 
 from pyentsoe._frames import as_polars as as_polars_frame
 from pyentsoe._frames import finish_tidy, new_rows, update_csv_file, write_parquet
@@ -56,10 +56,6 @@ _RETRYABLE_ERRORS = (
 # own headers.
 _USER_AGENT = "entsoe-api (+https://github.com/hmorao95/entsoe-api)"
 
-# An ``end`` given as a bare year (``2023``), quarter (``2023-Q2``, ``2023Q2``)
-# or month (``2023-06``) means the whole period; see ``_end_utc``.
-_PERIOD = re.compile(r"\d{4}(?:-?[Qq][1-4]|-\d{2})?")
-
 #: Unit of day-ahead prices (document type A44), used in the tidy shape.
 PRICE_UNIT = "EUR/MWh"
 
@@ -67,76 +63,19 @@ PRICE_UNIT = "EUR/MWh"
 #: file writers and incremental updates.
 SPLICED_AREA = "DE_SPLICED"
 
-# The package logger. As a library it only emits records; the NullHandler keeps
+# The package logger. As a library it only emits records; its NullHandler keeps
 # them silent until an application (or the CLI, see ``cli._configure_logging``)
 # attaches a handler, e.g. ``logging.getLogger("pyentsoe").setLevel("DEBUG")``.
-_log = logging.getLogger("pyentsoe")
-_log.addHandler(logging.NullHandler())
+_log = package_logger("pyentsoe")
 
-# Matches the token's query parameter in a logged URL; group 1 keeps the name.
-_TOKEN_PARAM = re.compile(r"(securityToken=)[^&\s\"']+")
+# The token travels in the query string, and urllib3 logs full request URLs at
+# DEBUG. One filter for the process masks any ``securityToken=<value>`` and
+# every registered token on the urllib3 loggers and the package logger.
+_REDACT_FILTER = RedactFilter(["securityToken"]).install("pyentsoe")
 
-# Tokens shorter than this are not registered for plain-text masking: replacing
-# a tiny string everywhere would mangle unrelated text. Real ENTSO-E tokens are
-# 36-character UUIDs, and the pattern above still masks short ones in URLs.
-_MIN_SECRET_LENGTH = 8
-
-
-class _RedactKeyFilter(logging.Filter):
-    """
-    Remove registered tokens from log records.
-
-    The token travels in the query string. The client itself never logs it,
-    but ``urllib3`` (under ``requests``) logs every request URL, query string
-    included, at DEBUG on ``urllib3.connectionpool``, and retry details on
-    ``urllib3.util.retry``. This filter sits on those loggers and on the
-    package logger: any ``securityToken=<value>`` query parameter is masked by
-    pattern, and every registered token is masked wherever it appears. Records
-    are never dropped, only their text changes.
-    """
-
-    def __init__(self) -> None:
-        """Start with no registered tokens."""
-        super().__init__()
-        self.secrets: set[str] = set()
-
-    def filter(self, record: logging.LogRecord) -> bool:
-        """
-        Redact registered tokens from a record's message.
-
-        Args:
-            record (logging.LogRecord): The record about to be emitted.
-
-        Returns:
-            bool: Always ``True``: the record is kept, only its text changes.
-        """
-        message = record.getMessage()
-        cleaned = _TOKEN_PARAM.sub(r"\1***", message)
-        for secret in self.secrets:
-            cleaned = cleaned.replace(secret, "***")
-        if cleaned != message:
-            # Freeze the cleaned text so later formatting cannot re-insert it.
-            record.msg, record.args = cleaned, ()
-        return True
-
-
-# One filter instance for the process; every token a client uses is registered
-# on it (see ``_register_secret``).
-_REDACT_FILTER = _RedactKeyFilter()
-for _name in ("urllib3.connectionpool", "urllib3.util.retry", "pyentsoe"):
-    logging.getLogger(_name).addFilter(_REDACT_FILTER)
-
-
-def _register_secret(token: str | None) -> None:
-    """
-    Register a token with the redaction filter.
-
-    Args:
-        token (str | None): The token to scrub from logs; ``None`` or a token
-            shorter than ``_MIN_SECRET_LENGTH`` is ignored.
-    """
-    if token and len(token) >= _MIN_SECRET_LENGTH:
-        _REDACT_FILTER.secrets.add(token)
+#: Register a token for masking (``None`` and tokens shorter than 8 characters
+#: are ignored).
+_register_secret = _REDACT_FILTER.register
 
 
 def _utc(value: str | pd.Timestamp) -> pd.Timestamp:
@@ -169,9 +108,7 @@ def _end_utc(value: str | pd.Timestamp) -> pd.Timestamp:
     Returns:
         pd.Timestamp: The exclusive upper bound, timezone-aware in UTC.
     """
-    if isinstance(value, str) and _PERIOD.fullmatch(text := value.strip()):
-        return _utc((pd.Period(text.upper()) + 1).start_time)
-    return _utc(value)
+    return _utc(period_end(value) if isinstance(value, str) else value)
 
 
 def _api_time(stamp: pd.Timestamp) -> str:
