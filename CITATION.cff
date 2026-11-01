@@ -13,6 +13,7 @@ authors:
     given-names: "Hugo"
     email: "132693995+hmorao95@users.noreply.github.com"
 version: "0.1.0"
+date-released: "2026-11-01"
 license: MIT
 repository-code: "https://github.com/hmorao95/entsoe-api"
 url: "https://github.com/hmorao95/entsoe-api"

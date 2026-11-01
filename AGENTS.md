@@ -132,7 +132,9 @@ wrong for a case, add a narrowly-scoped ignore with a comment explaining why.
      **`uv.lock`** (`uv lock`);
   3. commit, push, wait for CI;
   4. `git tag -a vX.Y.Z` and `gh release create vX.Y.Z`.
-- A published GitHub release triggers `.github/workflows/publish.yml` (uv build +
-  `uv publish` via PyPI Trusted Publishing, no token), which first checks that
-  the tag, `pyproject` and `CITATION` versions agree. The package is not on PyPI
-  yet: set up Trusted Publishing for it before the first release.
+- Releases are **GitHub releases only**: a published release does **not**
+  publish to PyPI. The package is not on PyPI.
+  `.github/workflows/publish.yml` (uv build + `uv publish` via PyPI Trusted
+  Publishing, no token) runs only by hand (`workflow_dispatch`); run it on the
+  release tag so it re-checks that the tag, `pyproject` and `CITATION` versions
+  agree, after setting up the `pypi` environment and a trusted publisher.
