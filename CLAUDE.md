@@ -11,8 +11,7 @@ Key reminders for this repo:
   ruff-format, codespell, deptry, interrogate, mypy, ty, pytest (which also
   checks that the versions agree).
 - Branch, open a PR, squash-merge when CI is green.
-- Commit as the repository owner; never add a Co-Authored-By or AI-authorship
-  trailer to commits, tags or PRs.
+- Commit as the repository owner.
 - The ENTSO-E token is a secret: never log it, write it to a file, put it in a
   cache filename or accept it as a CLI flag. It comes only from
   `ENTSOE_API_TOKEN` (or the `EntsoeClient` constructor).
