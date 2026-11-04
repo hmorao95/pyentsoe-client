@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import operator
 import re
 import xml.etree.ElementTree as ET  # ruff: ignore[suspicious-xml-etree-import] - safe for this input; see parse_xml
 
@@ -199,7 +200,9 @@ def parse_prices(xml_text: str | bytes) -> pd.Series:
 
     When the document carries several classification sequences for the same
     hours (some zones publish more than one auction result), only sequence 1 is
-    kept.
+    kept. When series of different resolutions cover the same time, the finest
+    one supplies the price at a shared timestamp: a 15-minute series' ``:00``
+    point is that quarter hour's price, not the hourly one.
 
     Args:
         xml_text (str | bytes): The XML document.
@@ -212,18 +215,27 @@ def parse_prices(xml_text: str | bytes) -> pd.Series:
     """
     root = parse_xml(xml_text)
     check_acknowledgement(root)
-    pieces: list[pd.Series] = []
+    pieces: list[tuple[pd.Timedelta, pd.Series]] = []
     for series in _children(root, "TimeSeries"):
         sequence = _text(
             series, "classificationSequence_AttributeInstanceComponent.position"
         )
         if sequence not in {None, "1"}:
             continue
-        pieces.extend(_period_series(period) for period in _children(series, "Period"))
+        pieces.extend(
+            (
+                resolution_to_offset(_text(period, "resolution") or ""),
+                _period_series(period),
+            )
+            for period in _children(series, "Period")
+        )
     if not pieces:
         msg = "The document holds no price points."
         raise NoMatchingDataError(msg)
-    prices: pd.Series = pd.concat(pieces).sort_index()
-    prices = prices[~prices.index.duplicated(keep="first")]
+    # Finest resolution first (the sort is stable, so document order breaks
+    # ties); dropping duplicates before sorting by time keeps that order.
+    pieces.sort(key=operator.itemgetter(0))
+    prices: pd.Series = pd.concat([piece for _, piece in pieces])
+    prices = prices[~prices.index.duplicated(keep="first")].sort_index()
     prices.index.name = "time"
     return prices

@@ -239,6 +239,36 @@ def test_only_first_classification_sequence_is_kept() -> None:
     assert list(parse_prices(document(second, first))) == [5, 6]
 
 
+@pytest.mark.parametrize(
+    "order", [(1, 0), (0, 1)], ids=["hourly-first", "quarter-first"]
+)
+def test_mixed_resolutions_take_each_point_from_the_finest_series(
+    order: tuple[int, int],
+) -> None:
+    """A quarter-hour series keeps its own ``:00`` prices next to an hourly one."""
+    quarter = time_series(
+        period(
+            "2025-10-01T00:00Z",
+            "2025-10-02T00:00Z",
+            "PT15M",
+            [(i, i) for i in range(1, 97)],
+        )
+    )
+    hourly = time_series(
+        period(
+            "2025-10-01T00:00Z",
+            "2025-10-02T02:00Z",
+            "PT60M",
+            [(i, 1000 + i) for i in range(1, 27)],
+        )
+    )
+    pair = (quarter, hourly)
+    prices = parse_prices(document(*(pair[i] for i in order)))
+    assert list(prices) == [*range(1, 97), 1025, 1026]
+    assert prices.index[95] == pd.Timestamp("2025-10-01T23:45Z")
+    assert prices.index[96] == pd.Timestamp("2025-10-02T00:00Z")
+
+
 def test_incomplete_points_are_skipped() -> None:
     """A point without a price is ignored and filled forward."""
     xml = document(

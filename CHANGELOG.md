@@ -26,6 +26,12 @@ and this project adheres to [Semantic Versioning](https://semver.org).
   a numeric key whether it reads `110` or `110.0` (a key column turns
   float when a fetch has a gap in it), so a revised row replaces the
   stored one instead of being added next to it.
+- A document that holds both a 15-minute and an hourly price series for
+  the same time could give a quarter-hour price the hourly series' value:
+  at each shared `:00` timestamp the parser picked whichever point a sort
+  happened to put first. The finer series' own price is now always kept at
+  a shared timestamp, and the hourly price only fills hours the finer
+  series does not cover. Documents with a single resolution parse as before.
 
 ## [0.2.1] - 2026-11-03
 
