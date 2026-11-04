@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import runpy
 import sys
 import urllib.parse
@@ -775,6 +776,50 @@ def test_cache_hit_is_logged(
     with caplog.at_level(logging.DEBUG, logger="pyentsoe"):
         client.day_ahead_prices("PT", "2020-01-01", "2020-01-02")
     assert "Cache hit: A44_" in caplog.text
+
+
+@pytest.mark.parametrize("days_to_end", [1, -3], ids=["ends-ahead", "ended-lately"])
+def test_recent_chunk_is_fetched_again(
+    api: responses.RequestsMock, tmp_path: Path, days_to_end: int
+) -> None:
+    """A chunk that has not settled is never cached, so new hours arrive."""
+    calls: list[dict[str, str]] = []
+
+    def handler(query: dict[str, str]) -> Outcome:
+        calls.append(query)
+        start = pd.Timestamp(query["periodStart"], tz="UTC")
+        hours = len(calls)  # the API has one more hour on every request
+        end = start + pd.Timedelta(hours=hours)
+        points = [(p, 50.0) for p in range(1, hours + 1)]
+        lo, hi = (t.strftime("%Y-%m-%dT%H:%MZ") for t in (start, end))
+        return 200, document(time_series(period(lo, hi, "PT60M", points)))
+
+    serve(api, handler)
+    today = pd.Timestamp.now(tz="UTC").floor("D")
+    start, end = today - pd.Timedelta(days=5), today + pd.Timedelta(days=days_to_end)
+    client = EntsoeClient(FAKE_TOKEN, cache_dir=tmp_path, throttle=0)
+    first = client.day_ahead_prices("PT", start, end)
+    chunks = len(calls)  # one, or two when the range spans a new year
+    second = client.day_ahead_prices("PT", start, end)
+    assert len(calls) == 2 * chunks
+    assert len(second) > len(first)
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_cache_entry_from_before_the_chunk_settled_is_refetched(
+    fake_api: list[dict[str, str]], tmp_path: Path
+) -> None:
+    """An entry written before its chunk ended is replaced, then served."""
+    client = EntsoeClient(FAKE_TOKEN, cache_dir=tmp_path, throttle=0)
+    client.day_ahead_prices("PT", "2020-01-01", "2020-01-02")
+    (entry,) = tmp_path.iterdir()
+    written = pd.Timestamp("2020-01-01T12:00Z").timestamp()  # mid-chunk
+    os.utime(entry, (written, written))
+    client.day_ahead_prices("PT", "2020-01-01", "2020-01-02")
+    assert len(fake_api) == 2
+    assert entry.stat().st_mtime > written
+    client.day_ahead_prices("PT", "2020-01-01", "2020-01-02")
+    assert len(fake_api) == 2
 
 
 def test_retries_are_logged_without_the_token(

@@ -15,6 +15,13 @@ and this project adheres to [Semantic Versioning](https://semver.org).
   longer crash when a compared column goes between missing and a value. A
   cache entry left half-written by a crash is re-fetched instead of raising.
   A zero-byte stored CSV now counts as no prior extract.
+- With `cache_dir` set, the newest data never arrived: the cache never
+  expires and is keyed on the request chunk, so daily `update_csv` runs kept
+  re-reading the first, incomplete answer for the current year. A chunk that
+  ended less than a week ago (or ends in the future) is now always fetched
+  again and never cached. A cache entry that an earlier version saved while
+  its chunk was still recent is fetched again once. Older chunks stay
+  cached as before.
 
 ## [0.2.1] - 2026-11-03
 

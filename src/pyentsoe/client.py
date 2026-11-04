@@ -44,6 +44,11 @@ _RETRY_CODES = (429, 500, 502, 503, 504)
 _HTTP_BAD_REQUEST = 400
 _HTTP_UNAUTHORIZED = 401
 
+# How long after a request chunk ends before its answer is final and may be
+# cached. Day-ahead prices are published the day before delivery; the margin
+# leaves room for late publications and corrections.
+_SETTLE = pd.Timedelta(days=7)
+
 # Network failures worth another attempt: refused or dropped connections (which
 # include connect timeouts), read timeouts and a body cut off mid-transfer.
 _RETRYABLE_ERRORS = (
@@ -177,7 +182,9 @@ class EntsoeClient:
             base_url (str): API root (``http`` or ``https``), overridable for
                 testing.
             cache_dir (str | Path | None): If given, raw XML responses are cached
-                there, one file per area and chunk.
+                there, one file per area and chunk. A chunk that ended less
+                than a week ago (or ends in the future) is always fetched
+                again, since its data can still change.
             timeout (float): Seconds to wait for one response.
             max_retries (int): Retries for HTTP 429, 5xx and network errors.
             retry_backoff (float): Base of the exponential backoff, in seconds.
@@ -349,6 +356,39 @@ class EntsoeClient:
         raise EntsoeError(msg)
 
     # -- day-ahead prices --------------------------------------------------
+    def _chunk_cache_key(
+        self, code: str, lo: pd.Timestamp, hi: pd.Timestamp
+    ) -> str | None:
+        """
+        Return the cache key for a price chunk, or ``None`` if it is too recent.
+
+        The cache never expires, so it only holds chunks that ended at least
+        :data:`_SETTLE` ago: the API's answer for a more recent chunk can still
+        grow (tomorrow's prices, late publications), and caching it would serve
+        that first, incomplete answer forever. An entry written before its chunk
+        had settled (by an older version of this package) is removed, so it is
+        fetched again.
+
+        Args:
+            code (str): EIC code of the bidding zone.
+            lo (pd.Timestamp): Start of the chunk (UTC).
+            hi (pd.Timestamp): End of the chunk (UTC, exclusive).
+
+        Returns:
+            str | None: The cache file stem, or ``None`` not to cache.
+        """
+        settled = (hi + _SETTLE).timestamp()
+        key = f"A44_{code}_{_api_time(lo)}_{_api_time(hi)}"
+        if time.time() < settled:
+            _log.debug("Not cached, chunk is recent: %s", key)
+            return None
+        if self.cache_dir:
+            cache_file = self.cache_dir / f"{key}.xml"
+            if cache_file.exists() and cache_file.stat().st_mtime < settled:
+                _log.debug("Cache entry saved while recent, ignored: %s", key)
+                cache_file.unlink()
+        return key
+
     def _prices(
         self,
         area: str,
@@ -394,7 +434,7 @@ class EntsoeClient:
                 "periodStart": _api_time(chunk_lo),
                 "periodEnd": _api_time(chunk_hi),
             }
-            key = f"A44_{info.code}_{_api_time(chunk_lo)}_{_api_time(chunk_hi)}"
+            key = self._chunk_cache_key(info.code, chunk_lo, chunk_hi)
             try:
                 part = parse_prices(self.raw(params, cache_key=key))
             except NoMatchingDataError:

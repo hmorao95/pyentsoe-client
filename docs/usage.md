@@ -51,7 +51,8 @@ HTTP 429 and 5xx are retried with exponential backoff, a small throttle keeps
 calls below the limit of 400 a minute, and raw responses can be cached on disk
 for reproducibility. The knobs are keyword arguments of
 {py:class}`~pyentsoe.EntsoeClient`: `max_retries`, `retry_backoff`, `throttle`,
-`timeout` and `cache_dir` (no cache unless given; one file per area and chunk).
+`timeout` and `cache_dir` (no cache unless given; one file per area and chunk;
+a chunk that ended less than a week ago is always fetched again).
 On the command line, `--cache-dir` turns the cache on.
 
 ## Tidy output
