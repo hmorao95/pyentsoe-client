@@ -7,14 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-11-04
+
+### Changed
+
+- wrapkit is now pinned at v0.2.6 (was v0.2.1). Its fixes since then are in
+  parts this package does not use, so nothing changes here.
+
 ### Fixed
 
-- wrapkit is now pinned at v0.2.4 (was v0.2.1). Incremental updates keep
-  codes such as `"NA"` as text when they read back the stored CSV (they
-  were read as missing, so those rows turned into duplicates), and no
-  longer crash when a compared column goes between missing and a value. A
-  cache entry left half-written by a crash is re-fetched instead of raising.
-  A zero-byte stored CSV now counts as no prior extract.
 - With `cache_dir` set, the newest data never arrived: the cache never
   expires and is keyed on the request chunk, so daily `update_csv` runs kept
   re-reading the first, incomplete answer for the current year. A chunk that
@@ -22,10 +23,6 @@ and this project adheres to [Semantic Versioning](https://semver.org).
   again and never cached. A cache entry that an earlier version saved while
   its chunk was still recent is fetched again once. Older chunks stay
   cached as before.
-- wrapkit is now pinned at v0.2.5 (was v0.2.4). Incremental updates match
-  a numeric key whether it reads `110` or `110.0` (a key column turns
-  float when a fetch has a gap in it), so a revised row replaces the
-  stored one instead of being added next to it.
 - A document that holds both a 15-minute and an hourly price series for
   the same time could give a quarter-hour price the hourly series' value:
   at each shared `:00` timestamp the parser picked whichever point a sort
@@ -152,7 +149,8 @@ and this project adheres to [Semantic Versioning](https://semver.org).
   This applies to every method that takes `start`/`end`, including the spliced
   German series, the file writers and the CLI.
 
-[Unreleased]: https://github.com/hmorao95/entsoe-api/compare/v0.2.1...HEAD
+[Unreleased]: https://github.com/hmorao95/entsoe-api/compare/v0.2.2...HEAD
+[0.2.2]: https://github.com/hmorao95/entsoe-api/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/hmorao95/entsoe-api/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/hmorao95/entsoe-api/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/hmorao95/entsoe-api/releases/tag/v0.1.0

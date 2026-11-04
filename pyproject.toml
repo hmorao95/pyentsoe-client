@@ -1,6 +1,6 @@
 [project]
 name = "entsoe-api"
-version = "0.2.1"
+version = "0.2.2"
 description = "Python client for the ENTSO-E Transparency Platform API: day-ahead electricity prices by European bidding zone as pandas series."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -17,7 +17,7 @@ dependencies = [
     "pandas>=2.2",
     "pyarrow>=15.0",
     "requests>=2.34.2",
-    "wrapkit @ git+https://github.com/hmorao95/wrapkit@v0.2.5",
+    "wrapkit @ git+https://github.com/hmorao95/wrapkit@v0.2.6",
 ]
 
 [project.urls]
