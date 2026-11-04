@@ -22,6 +22,10 @@ and this project adheres to [Semantic Versioning](https://semver.org).
   again and never cached. A cache entry that an earlier version saved while
   its chunk was still recent is fetched again once. Older chunks stay
   cached as before.
+- wrapkit is now pinned at v0.2.5 (was v0.2.4). Incremental updates match
+  a numeric key whether it reads `110` or `110.0` (a key column turns
+  float when a fetch has a gap in it), so a revised row replaces the
+  stored one instead of being added next to it.
 
 ## [0.2.1] - 2026-11-03
 
