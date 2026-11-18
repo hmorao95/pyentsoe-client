@@ -41,4 +41,4 @@ __all__ = [
     "main",
     "parse_prices",
 ]
-__version__ = "0.2.2"
+__version__ = "0.2.3"

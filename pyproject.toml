@@ -1,6 +1,6 @@
 [project]
 name = "entsoe-api"
-version = "0.2.2"
+version = "0.2.3"
 description = "Python client for the ENTSO-E Transparency Platform API: day-ahead electricity prices by European bidding zone as pandas series."
 readme = "README.md"
 requires-python = ">=3.10"
