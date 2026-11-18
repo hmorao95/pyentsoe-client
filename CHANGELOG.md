@@ -7,6 +7,34 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+### Security
+
+- wrapkit is now pinned at
+  [v0.2.9](https://github.com/hmorao95/wrapkit/releases/tag/v0.2.9) (was
+  v0.2.6), which brings these fixes:
+  - The token is now also masked in records from `urllib3.connection` and
+    `urllib3.poolmanager`. The token travels in the query string, and
+    urllib3 logs the full request URL at WARNING when a response's headers
+    fail to parse (and at INFO when it follows a redirect). Those loggers
+    were not covered, so a script or notebook with root log handlers could
+    log the token in clear.
+  - The CLI's one-line error message is masked by wrapkit too. pyentsoe
+    already masks the token in its error messages, so this is a second
+    layer; the output is unchanged.
+  - Also from v0.2.7 and v0.2.8:
+    - Month bounds written `2024-6`, `06/2024`, `Jun 2024` or `2024.06` now
+      cover the whole month; as an `end` they used to stop at the month's
+      first day.
+    - The SDMX month spelling `2024-M06` now means June 2024. It was read as
+      1 January 2024, so an `end` bound kept only that day.
+    - With `--log-file`, the traceback of a failed command now has the same
+      secrets masked as the log lines. It used to show them: an error that
+      quotes the request URL carried the token.
+    - `--out ./data.csv` now writes to the current directory, as a path with
+      a folder should; it used to land in `outputs/data.csv`.
+
+  wrapkit's cache-write fix does not apply: pyentsoe keeps its own cache.
+
 ## [0.2.2] - 2026-11-04
 
 ### Changed

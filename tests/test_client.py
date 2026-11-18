@@ -869,7 +869,16 @@ def test_retries_are_logged_without_the_token(
 
 
 @pytest.mark.parametrize(
-    "logger_name", ["urllib3.connectionpool", "urllib3.util.retry", "pyentsoe"]
+    "logger_name",
+    [
+        "urllib3.connectionpool",
+        "urllib3.util.retry",
+        # urllib3 2.x logs the full URL here at WARNING when a response's
+        # headers fail to parse, and at INFO when a PoolManager redirects.
+        "urllib3.connection",
+        "urllib3.poolmanager",
+        "pyentsoe",
+    ],
 )
 def test_logged_urls_are_redacted(
     logger_name: str, caplog: pytest.LogCaptureFixture
