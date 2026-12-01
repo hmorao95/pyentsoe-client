@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+## [0.2.4] - 2026-12-01
+
 ### Changed
 
 - wrapkit is now pinned at
@@ -199,7 +201,8 @@ and this project adheres to [Semantic Versioning](https://semver.org).
   This applies to every method that takes `start`/`end`, including the spliced
   German series, the file writers and the CLI.
 
-[Unreleased]: https://github.com/hmorao95/entsoe-api/compare/v0.2.3...HEAD
+[Unreleased]: https://github.com/hmorao95/entsoe-api/compare/v0.2.4...HEAD
+[0.2.4]: https://github.com/hmorao95/entsoe-api/compare/v0.2.3...v0.2.4
 [0.2.3]: https://github.com/hmorao95/entsoe-api/compare/v0.2.2...v0.2.3
 [0.2.2]: https://github.com/hmorao95/entsoe-api/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/hmorao95/entsoe-api/compare/v0.2.0...v0.2.1
