@@ -74,7 +74,8 @@ def lookup(area: str) -> Area:
     """
     Return the :class:`Area` for a name such as ``"FR"`` or a raw EIC code.
 
-    A 16-character EIC code that is not in :data:`AREAS` is accepted as is, with
+    Names and codes match in any case (``"de_lu"`` is ``"DE_LU"``). A
+    16-character EIC code that is not in :data:`AREAS` is accepted as is, with
     UTC as its time zone.
 
     Args:
@@ -86,10 +87,10 @@ def lookup(area: str) -> Area:
     Raises:
         KeyError: If ``area`` is neither a known name nor an EIC code.
     """
-    if area in AREAS:
-        return AREAS[area]
+    if area.upper() in AREAS:
+        return AREAS[area.upper()]
     for item in AREAS.values():
-        if item.code == area:
+        if item.code == area.upper():
             return item
     if len(area) == EIC_LENGTH:  # an EIC code we do not list; accept it as is
         return Area(area, "UTC", area)

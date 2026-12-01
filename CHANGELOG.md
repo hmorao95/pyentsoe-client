@@ -15,6 +15,18 @@ and this project adheres to [Semantic Versioning](https://semver.org).
   expired, is in wrapkit's `DiskCache`, which pyentsoe does not use (it keeps
   its own cache), so nothing changes here.
 
+### Fixed
+
+- Area names and EIC codes now match in any case: `de_lu` works like `DE_LU`
+  (it raised `KeyError`), `de_spliced` selects the spliced German series, and
+  the tidy `area` column holds the canonical name whatever the spelling.
+- `start` now takes the same period labels as `end`: `start="202406"` is the
+  start of June 2024 instead of a `DateParseError`, matching
+  `end="202406"`.
+- `update_csv` and `new_observations` treat a zero-byte or blank existing CSV
+  as no existing data instead of raising `EmptyDataError`, as wrapkit's
+  `read_existing` does.
+
 ## [0.2.3] - 2026-11-18
 
 ### Security

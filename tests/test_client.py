@@ -325,6 +325,16 @@ def test_lookup_by_name_and_code() -> None:
         lookup("XX")
 
 
+def test_lookup_ignores_case(fake_api: list[dict[str, str]]) -> None:
+    """``de_lu`` is ``DE_LU``, and the tidy ``area`` key is spelt canonically."""
+    assert lookup("de_lu") == lookup("DE_LU")
+    assert lookup("10yfr-rte------c") == lookup("FR")
+    frame = EntsoeClient(FAKE_TOKEN, throttle=0).day_ahead_prices(
+        "fr", "2020-01-01", "2020-01-02", tidy=True
+    )
+    assert set(frame["area"]) == {"FR"}
+
+
 def test_year_chunks_split_at_utc_new_year() -> None:
     """Ranges are split at each UTC new year."""
     chunks = year_chunks(
@@ -627,6 +637,15 @@ def test_unregistered_request_never_leaves(api: responses.RequestsMock) -> None:
 def test_end_bound(end: str | pd.Timestamp, bound: str) -> None:
     """A period end runs to the start of the next period; instants are kept."""
     assert client_module._end_utc(end) == pd.Timestamp(bound, tz="UTC")
+
+
+@pytest.mark.parametrize("start", ["202406", "2024-06"])
+def test_month_start_without_dash(fake_api: list[dict[str, str]], start: str) -> None:
+    """``start="202406"`` is the start of June 2024, like ``end="202406"``."""
+    EntsoeClient(FAKE_TOKEN, throttle=0).day_ahead_prices("FR", start, "202406")
+    assert [(c["periodStart"], c["periodEnd"]) for c in fake_api] == [
+        ("202406010000", "202407010000")
+    ]
 
 
 def test_year_start_and_end_cover_the_whole_year(
@@ -1246,6 +1265,19 @@ def test_update_csv_cycle(
     del price_api[2:]
     assert entsoe.update_csv(path, *args, tidy=tidy).empty
     assert len(pd.read_csv(path)) == 4
+
+
+@pytest.mark.parametrize("blank", [b"", b"\r\n"])
+def test_update_csv_blank_file_is_no_prior(
+    price_api: list[float], entsoe: EntsoeClient, tmp_path: Path, blank: bytes
+) -> None:
+    """A zero-byte or blank stored CSV counts as no existing data."""
+    path = tmp_path / "pt.csv"
+    path.write_bytes(blank)
+    args = ("PT", "2020-01-01", "2020-01-02")
+    assert len(entsoe.new_observations(path, *args)) == 3
+    assert len(entsoe.update_csv(path, *args)) == 3
+    assert list(pd.read_csv(path)["price"]) == [10.0, 20.0, 30.0]
 
 
 def test_new_observations(

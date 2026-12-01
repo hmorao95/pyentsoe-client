@@ -174,14 +174,19 @@ def read_existing(
         fresh (pd.DataFrame): The freshly fetched frame (sets the key columns).
 
     Returns:
-        pd.DataFrame: The prior extract; empty if the file does not exist.
+        pd.DataFrame: The prior extract; empty if the file does not exist or
+        is blank.
     """
     if isinstance(existing, pd.DataFrame):
         return existing.copy()
     path = Path(existing)
     if not path.exists():
         return fresh.iloc[0:0].copy()
-    header = pd.read_csv(path, nrows=0).columns
+    try:
+        header = pd.read_csv(path, nrows=0).columns
+    except pd.errors.EmptyDataError:
+        # A zero-byte or blank file holds no prior extract.
+        return fresh.iloc[0:0].copy()
     # Hashable keys: older pandas-stubs (Python 3.10) type the mapping that way.
     text_keys: dict[Hashable, type[str]] = {
         c: str for c in key_columns(fresh) if c in header

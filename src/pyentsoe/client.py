@@ -21,12 +21,12 @@ from typing import TYPE_CHECKING, Any, Literal, overload
 
 import pandas as pd
 import requests
-from wrapkit.frames import period_end
+from wrapkit.frames import period_end, period_start
 from wrapkit.log import RedactFilter, package_logger
 
 from pyentsoe._frames import as_polars as as_polars_frame
 from pyentsoe._frames import finish_tidy, new_rows, update_csv_file, write_parquet
-from pyentsoe.areas import DE_LU_SPLIT, lookup
+from pyentsoe.areas import AREAS, DE_LU_SPLIT, lookup
 from pyentsoe.exceptions import (
     EntsoeAuthError,
     EntsoeError,
@@ -87,13 +87,18 @@ def _utc(value: str | pd.Timestamp) -> pd.Timestamp:
     """
     Return a timestamp in UTC; naive input is read as UTC.
 
+    Text at year, quarter or month precision (``"2024"``, ``"2024-Q2"``,
+    ``"2024-06"`` or ``"202406"``) is the first instant of that period, the
+    same labels :func:`_end_utc` accepts.
+
     Args:
-        value (str | pd.Timestamp): A date, date-time or timestamp.
+        value (str | pd.Timestamp): A period label, date, date-time or
+            timestamp.
 
     Returns:
         pd.Timestamp: The same instant, timezone-aware in UTC.
     """
-    stamp = pd.Timestamp(value)
+    stamp = period_start(value) if isinstance(value, str) else pd.Timestamp(value)
     return stamp.tz_localize("UTC") if stamp.tzinfo is None else stamp.tz_convert("UTC")
 
 
@@ -420,6 +425,9 @@ class EntsoeClient:
             NoMatchingDataError: If every chunk is empty.
         """
         info = lookup(area)
+        # The name in the canonical case, so the tidy ``area`` key does not
+        # depend on how the caller spelt it.
+        area = area.upper() if area.upper() in AREAS else area
         lo, hi = _utc(start), _end_utc(end)
         if hi <= lo:
             msg = "end must be after start"
@@ -704,7 +712,7 @@ class EntsoeClient:
         Returns:
             pd.DataFrame: ``time`` and ``price`` columns, or the tidy columns.
         """
-        if area == SPLICED_AREA:
+        if area.upper() == SPLICED_AREA:
             prices = self._prices_spliced(start, end)
             if tz:
                 prices = prices.tz_convert(lookup("DE_LU").tz if tz == "local" else tz)
