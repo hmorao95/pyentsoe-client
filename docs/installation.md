@@ -1,6 +1,6 @@
 # Installation
 
-Requires Python 3.10 or newer.
+Requires Python 3.12 or newer.
 
 The package is not on PyPI yet, so install it from GitHub. To work on a clone
 you need [git](https://git-scm.com/downloads) and

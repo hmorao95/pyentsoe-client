@@ -1,14 +1,16 @@
 [project]
 name = "entsoe-api"
-version = "0.2.4"
+version = "0.3.0"
 description = "Python client for the ENTSO-E Transparency Platform API: day-ahead electricity prices by European bidding zone as pandas series."
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.12"
 license = { text = "MIT" }
 authors = [{ name = "Hugo Morão", email = "132693995+hmorao95@users.noreply.github.com" }]
 keywords = ["entsoe", "transparency", "electricity", "day-ahead", "prices", "europe", "api"]
 classifiers = [
     "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
     "License :: OSI Approved :: MIT License",
     "Topic :: Scientific/Engineering",
     "Intended Audience :: Science/Research",
@@ -105,7 +107,7 @@ ignore-overloaded-functions = true
 # ruff
 # --------------------------------------------------------------------------- #
 [tool.ruff]
-target-version = "py310"
+target-version = "py312"
 src = ["src", "tests"]
 line-length = 88
 indent-width = 4
@@ -221,9 +223,8 @@ ignore-variadic-names = true
 # --------------------------------------------------------------------------- #
 [tool.mypy]
 files = ["src", "tests", "examples"]
-# Target the interpreter mypy runs under (3.10 on CI via the lock, newer
-# locally) rather than a hard 3.10 pin. A fixed 3.10 target makes mypy reject
-# PEP 695 `type` syntax that recent numpy/pandas stubs use on Python 3.12+.
+# Check against the supported floor.
+python_version = "3.12"
 pretty = true
 strict = true
 show_error_context = true
