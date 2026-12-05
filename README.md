@@ -261,7 +261,32 @@ If you use this package, please cite it (see [CITATION.cff](CITATION.cff)):
 
 > Morão, H. (2026). *entsoe-api* (version 0.2.4). https://github.com/hmorao95/entsoe-api
 
-## License
+Please also credit the data source: "ENTSO-E Transparency Platform".
 
-MIT. The data are published by ENTSO-E on the Transparency Platform under its
-terms of use. This project is not affiliated with or endorsed by ENTSO-E.
+## Data and terms
+
+The MIT License covers this code only, not the data.
+
+Data: ENTSO-E Transparency Platform (https://transparency.entsoe.eu/), under
+its General Terms and Conditions of Use. The platform's
+[legal terms page](https://transparencyplatform.zendesk.com/hc/en-us/articles/40921911218961-Legal-Terms-and-Conditions)
+holds the current terms and the List of Data Available for Free Reuse. The
+version read here is the one on entsoe.eu, approved on 8 November 2018 (read
+5 December 2026). Its clause 5 says:
+
+- Name the ENTSO-E Transparency Platform as the source of the data. Do not
+  use the ENTSO-E name in a way that suggests sponsorship or endorsement.
+- The data may be under the copyright of the Primary Owner of Data, the body
+  that submits them (for day-ahead prices, the power exchanges). Reuse that
+  could prejudice that right needs the owner's prior agreement.
+- ENTSO-E publishes a list of data that may be reused freely without that
+  agreement. Check it before each reuse.
+
+Day-ahead prices (Transparency Regulation art. 12.1.d) are the only data this
+package downloads. Redistribute them only if they are on the free reuse list
+or the power exchange agrees; otherwise do not commit or share downloaded
+prices.
+
+The test suite uses made-up XML documents, not ENTSO-E data.
+
+This project is independent and not affiliated with or endorsed by ENTSO-E.

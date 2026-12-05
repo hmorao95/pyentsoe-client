@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ### Changed
 
+- README: the "License" section is now "Data and terms". The MIT License
+  covers the code only. It states ENTSO-E's terms of use (credit the
+  Transparency Platform; the Primary Owner of Data's agreement is needed for
+  reuse not on ENTSO-E's free reuse list) and what they mean for the
+  day-ahead prices this package downloads.
 - The client now enforces ENTSO-E's limit of 400 requests a minute per token
   (`pyentsoe.RATE_LIMIT`), with wrapkit's `Throttle`. The throttle runs before
   every attempt, retries included; before, it slept only after a successful
