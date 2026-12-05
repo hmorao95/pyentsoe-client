@@ -29,17 +29,16 @@ call and has a few format quirks. This client handles them:
   range is skipped. If the whole range is empty, `NoMatchingDataError` is raised.
 - **German zone split.** `day_ahead_prices_spliced` joins DE-AT-LU (before
   2018-10-01) and DE-LU (after) into one German series.
-- **Retries and caching.** HTTP 5xx and network errors are retried with
-  exponential backoff, a throttle keeps calls below the limit of 400 a minute
-  (see [Request limits](#request-limits)), and raw responses can be cached on
-  disk for reproducibility.
+- **Retries and throttling.** HTTP 5xx and network errors are retried with
+  exponential backoff, and a throttle keeps calls below the limit of 400 a
+  minute (see [Request limits](#request-limits)). Nothing is cached: every call
+  asks the API.
 
 You need a free personal token. Register on the Transparency Platform, then
 email `transparency@entsoe.eu` with the subject "Restful API access". The client
 reads the token from the `ENTSOE_API_TOKEN` environment variable or a
 constructor argument. The API carries the token as a query parameter, so the
-client removes it from every error message. It is never written to disk or used
-in a cache filename.
+client removes it from every error message. It is never written to disk.
 
 ## Installation
 
@@ -76,7 +75,7 @@ Do not commit it: `.gitignore` excludes `.env` files.
 ```python
 from pyentsoe import EntsoeClient
 
-client = EntsoeClient(cache_dir="data/raw/entsoe")  # reads ENTSOE_API_TOKEN
+client = EntsoeClient()  # reads ENTSOE_API_TOKEN
 
 # Hourly (15-minute from late 2025) prices, EUR/MWh, UTC index.
 pt = client.day_ahead_prices("PT", "2015-01-01", "2026-01-01")
@@ -164,7 +163,7 @@ it is banned for about 10 minutes.
 The client enforces the limit: before every request, retries included, it
 waits so that at least 0.15 s separate two requests. The default `throttle` of
 0.2 s is slower still. Clients in one process that call the same API host
-share one budget, across instances and threads. Cached chunks do not wait.
+share one budget, across instances and threads.
 
 - Slow down with a larger `throttle`, e.g. `EntsoeClient(throttle=1.0)`.
 - A `throttle` below 0.15 s raises `RateLimitError` (from wrapkit, a
@@ -187,7 +186,6 @@ uv run pyentsoe day-ahead-prices PT 2024-03-01 2024-04-01
 uv run pyentsoe day-ahead-prices PT 2023 2023 --out pt2023.csv  # all of 2023
 uv run pyentsoe day-ahead-prices FR 2024-01-01 2024-02-01 --tz local --out fr.csv
 uv run pyentsoe day-ahead-prices-spliced 2015-01-01 2026-01-01 --out de.json
-uv run pyentsoe --cache-dir .cache/entsoe day-ahead-prices ES 2024-01-01 2024-02-01
 uv run pyentsoe day-ahead-prices PT 2024-01-01 2024-02-01 --tidy --out pt.parquet
 uv run pyentsoe to-parquet pt.parquet PT 2024-01-01 2025-01-01 --tidy
 uv run pyentsoe update-csv pt.csv PT 2024-01-01 2026-01-01
@@ -202,7 +200,7 @@ so it never ends up in your shell history.
 ## Logging
 
 The library logs to the `pyentsoe` logger and stays silent until you attach a
-handler. Requests (parameters only), HTTP status and timing, cache hits,
+handler. Requests (parameters only), HTTP status and timing,
 throttle sleeps and each yearly chunk go out at `DEBUG`; retries at `WARNING`;
 one summary line per fetch (and per file the CLI writes) at `INFO`. The token is
 never logged: it is left out of the package's own lines, and any

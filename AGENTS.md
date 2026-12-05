@@ -10,14 +10,13 @@ ENTSO-E Transparency Platform REST API (`https://web-api.tp.entsoe.eu/api`).
 It authenticates with a personal token and returns European day-ahead
 electricity prices by bidding zone as pandas series: yearly request chunks, XML
 parsing with A03 forward-fill, 15-minute and hourly resolution, a German series
-spliced across the 2018 zone split, an on-disk response cache, retries with
-backoff, and a python-fire CLI.
+spliced across the 2018 zone split, retries with backoff, and a python-fire CLI.
 It follows the conventions of [`eia-api`](https://github.com/hmorao95/eia-api).
 
 Layout:
 
 - `src/pyentsoe/`: the package.
-  - `client.py`: `EntsoeClient` (requests, retries, cache, day-ahead prices).
+  - `client.py`: `EntsoeClient` (requests, retries, day-ahead prices).
   - `parse.py`: XML parsing (`parse_prices`, acknowledgements, resolutions).
   - `areas.py`: bidding-zone names and EIC codes (`AREAS`, `lookup`).
   - `_frames.py`: private helpers for the tidy/polars outputs, Parquet and
@@ -95,20 +94,26 @@ wrong for a case, add a narrowly-scoped ignore with a comment explaining why.
 - **HTTP**: every request goes through `EntsoeClient.raw` and `_fetch`
   (`requests`, via the client's `session`: one it creates with the package
   User-Agent, or a caller's `session=` used as passed), which handle the token,
-  caching, throttling, retries and the API's acknowledgement errors. The retry
+  throttling, retries and the API's acknowledgement errors. The retry
   loop is the wrapper's own (it logs the WARNING lines); do not mount a urllib3
   `Retry` on the session. XML is parsed only through `pyentsoe.parse.parse_xml`.
 - **Date ranges**: `start`/`end` are inclusive periods. A date or timestamp
   `end` is the exclusive upper instant; a year, quarter or month `end` covers
   that whole period (`_end_utc`), so `--start 2023 --end 2023` is all of 2023.
 - **Secrets**: the token travels as the `securityToken` query parameter, so it
-  is never logged, written to a file, included in a cache filename or accepted
-  as a CLI flag, every error message passes through `_redact`, and log records
+  is never logged, written to a file or accepted as a CLI flag, every error message passes through `_redact`, and log records
   pass through `_REDACT_FILTER` (a `wrapkit.log.RedactFilter`: the
   `securityToken` pattern plus registered tokens), which sits on `pyentsoe`,
   `urllib3.connectionpool` and `urllib3.util.retry` (urllib3 logs full request
   URLs at DEBUG). Keep it that way, and test it.
 - **Line length**: formatter targets 88; `E501` allows up to 150.
+
+## No cache
+
+- No disk cache of API answers (owner decision, 2026-12-05): provider terms
+  restrict storing their content, so every call goes to the API. Do not add
+  one back; exports the user asks for (`--out`, `to_parquet`, `update_csv`)
+  are fine.
 
 ## Tests
 

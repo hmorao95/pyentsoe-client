@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import runpy
 import sys
 import urllib.parse
@@ -411,20 +410,6 @@ def test_local_time_zone(fake_api: list[dict[str, str]]) -> None:
     assert str(pd.DatetimeIndex(tokyo.index).tz) == "Asia/Tokyo"
 
 
-def test_cache_avoids_second_request(
-    fake_api: list[dict[str, str]], tmp_path: Path
-) -> None:
-    """A cached chunk is not requested again, and the cache holds no token."""
-    client = EntsoeClient(FAKE_TOKEN, cache_dir=tmp_path, throttle=0)
-    first = client.day_ahead_prices("PT", "2020-01-01", "2020-01-02")
-    second = client.day_ahead_prices("PT", "2020-01-01", "2020-01-02")
-    assert len(fake_api) == 1
-    pd.testing.assert_series_equal(first, second)
-    for path in tmp_path.iterdir():
-        assert FAKE_TOKEN not in path.name
-        assert FAKE_TOKEN.encode() not in path.read_bytes()
-
-
 def test_spliced_germany_uses_old_zone_before_split(
     fake_api: list[dict[str, str]],
 ) -> None:
@@ -818,61 +803,6 @@ def test_request_logs_without_the_token(
     assert canary not in caplog.text
 
 
-def test_cache_hit_is_logged(
-    fake_api: list[dict[str, str]], tmp_path: Path, caplog: pytest.LogCaptureFixture
-) -> None:
-    """A chunk served from the disk cache says so at DEBUG."""
-    client = EntsoeClient(FAKE_TOKEN, cache_dir=tmp_path, throttle=0)
-    client.day_ahead_prices("PT", "2020-01-01", "2020-01-02")
-    with caplog.at_level(logging.DEBUG, logger="pyentsoe"):
-        client.day_ahead_prices("PT", "2020-01-01", "2020-01-02")
-    assert "Cache hit: A44_" in caplog.text
-
-
-@pytest.mark.parametrize("days_to_end", [1, -3], ids=["ends-ahead", "ended-lately"])
-def test_recent_chunk_is_fetched_again(
-    api: responses.RequestsMock, tmp_path: Path, days_to_end: int
-) -> None:
-    """A chunk that has not settled is never cached, so new hours arrive."""
-    calls: list[dict[str, str]] = []
-
-    def handler(query: dict[str, str]) -> Outcome:
-        calls.append(query)
-        start = pd.Timestamp(query["periodStart"], tz="UTC")
-        hours = len(calls)  # the API has one more hour on every request
-        end = start + pd.Timedelta(hours=hours)
-        points = [(p, 50.0) for p in range(1, hours + 1)]
-        lo, hi = (t.strftime("%Y-%m-%dT%H:%MZ") for t in (start, end))
-        return 200, document(time_series(period(lo, hi, "PT60M", points)))
-
-    serve(api, handler)
-    today = pd.Timestamp.now(tz="UTC").floor("D")
-    start, end = today - pd.Timedelta(days=5), today + pd.Timedelta(days=days_to_end)
-    client = EntsoeClient(FAKE_TOKEN, cache_dir=tmp_path, throttle=0)
-    first = client.day_ahead_prices("PT", start, end)
-    chunks = len(calls)  # one, or two when the range spans a new year
-    second = client.day_ahead_prices("PT", start, end)
-    assert len(calls) == 2 * chunks
-    assert len(second) > len(first)
-    assert list(tmp_path.iterdir()) == []
-
-
-def test_cache_entry_from_before_the_chunk_settled_is_refetched(
-    fake_api: list[dict[str, str]], tmp_path: Path
-) -> None:
-    """An entry written before its chunk ended is replaced, then served."""
-    client = EntsoeClient(FAKE_TOKEN, cache_dir=tmp_path, throttle=0)
-    client.day_ahead_prices("PT", "2020-01-01", "2020-01-02")
-    (entry,) = tmp_path.iterdir()
-    written = pd.Timestamp("2020-01-01T12:00Z").timestamp()  # mid-chunk
-    os.utime(entry, (written, written))
-    client.day_ahead_prices("PT", "2020-01-01", "2020-01-02")
-    assert len(fake_api) == 2
-    assert entry.stat().st_mtime > written
-    client.day_ahead_prices("PT", "2020-01-01", "2020-01-02")
-    assert len(fake_api) == 2
-
-
 def test_retries_are_logged_without_the_token(
     api: responses.RequestsMock, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -1127,7 +1057,7 @@ def price_api(api: responses.RequestsMock) -> list[float]:
 
 @pytest.fixture
 def entsoe(monkeypatch: pytest.MonkeyPatch) -> EntsoeClient:
-    """A client with a dummy token and no cache."""
+    """A client with a dummy token."""
     monkeypatch.setenv("ENTSOE_API_TOKEN", FAKE_TOKEN)
     return EntsoeClient()
 
@@ -1421,16 +1351,16 @@ def test_every_attempt_waits_on_the_throttle(
     assert len(waits) == 3
 
 
-def test_every_chunk_waits_and_cache_hits_do_not(
-    fake_api: list[dict[str, str]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_every_chunk_waits_and_repeats_are_requested_again(
+    fake_api: list[dict[str, str]], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Each yearly chunk waits on the throttle; a cached chunk does not."""
-    client = EntsoeClient(FAKE_TOKEN, cache_dir=tmp_path)
+    """Each yearly chunk waits on the throttle; a repeat call asks the API again."""
+    client = EntsoeClient(FAKE_TOKEN)
     waits = count_waits(client, monkeypatch)
     client.day_ahead_prices("PT", "2018-01-01", "2020-01-01")
     assert len(waits) == len(fake_api) == 2
     client.day_ahead_prices("PT", "2018-01-01", "2020-01-01")
-    assert len(waits) == 2
+    assert len(waits) == len(fake_api) == 4
 
 
 def test_http_429_is_not_retried(api: responses.RequestsMock) -> None:

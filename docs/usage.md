@@ -10,7 +10,7 @@ zones across the 2018 bidding-zone split.
 ```python
 from pyentsoe import EntsoeClient
 
-client = EntsoeClient(cache_dir="data/raw/entsoe")  # reads ENTSOE_API_TOKEN
+client = EntsoeClient()  # reads ENTSOE_API_TOKEN
 
 # Hourly (15-minute from late 2025) prices, EUR/MWh, UTC index.
 pt = client.day_ahead_prices("PT", "2015-01-01", "2026-01-01")
@@ -45,15 +45,14 @@ repository.
 - **German zone split.** `day_ahead_prices_spliced` joins DE-AT-LU (before
   2018-10-01) and DE-LU (after) into one German series.
 
-## Retries, throttling and caching
+## Retries and throttling
 
-HTTP 5xx and network errors are retried with exponential backoff, a throttle
-keeps calls below the limit of 400 a minute (see "Request limits" below),
-and raw responses can be cached on disk for reproducibility. The knobs are keyword arguments of
-{py:class}`~pyentsoe.EntsoeClient`: `max_retries`, `retry_backoff`, `throttle`,
-`timeout` and `cache_dir` (no cache unless given; one file per area and chunk;
-a chunk that ended less than a week ago is always fetched again).
-On the command line, `--cache-dir` turns the cache on.
+HTTP 5xx and network errors are retried with exponential backoff, and a throttle
+keeps calls below the limit of 400 a minute (see "Request limits" below). The
+knobs are keyword arguments of {py:class}`~pyentsoe.EntsoeClient`:
+`max_retries`, `retry_backoff`, `throttle` and `timeout`. Nothing is cached on
+disk: every call asks the API. Save what you need with `--out`, `to_parquet` or
+`update_csv`.
 
 ## Request limits
 
@@ -64,7 +63,7 @@ it is banned for about 10 minutes.
 The client enforces the limit: before every request, retries included, it
 waits so that at least 0.15 s separate two requests. The default `throttle` of
 0.2 s is slower still. Clients in one process that call the same API host
-share one budget, across instances and threads. Cached chunks do not wait.
+share one budget, across instances and threads.
 
 - Slow down with a larger `throttle`, e.g. `EntsoeClient(throttle=1.0)`.
 - A `throttle` below 0.15 s raises {py:class}`~pyentsoe.RateLimitError` (from wrapkit, a
@@ -134,7 +133,6 @@ uv run pyentsoe areas
 uv run pyentsoe day-ahead-prices PT 2024-03-01 2024-04-01
 uv run pyentsoe day-ahead-prices FR 2024-01-01 2024-02-01 --tz local --out fr.csv
 uv run pyentsoe day-ahead-prices-spliced 2015-01-01 2026-01-01 --out de.json
-uv run pyentsoe --cache-dir .cache/entsoe day-ahead-prices ES 2024-01-01 2024-02-01
 uv run pyentsoe day-ahead-prices PT 2024-01-01 2024-02-01 --tidy --out pt.parquet
 uv run pyentsoe to-parquet pt.parquet PT 2024-01-01 2025-01-01 --tidy
 uv run pyentsoe update-csv pt.csv PT 2024-01-01 2026-01-01
@@ -149,7 +147,7 @@ so it never ends up in your shell history.
 ## Logging
 
 The library logs to the `pyentsoe` logger and stays silent until you attach a
-handler. Requests (parameters only), HTTP status and timing, cache hits,
+handler. Requests (parameters only), HTTP status and timing,
 throttle sleeps and each yearly chunk go out at `DEBUG`; retries at `WARNING`;
 one summary line per fetch (and per file the CLI writes) at `INFO`. The token is
 never logged: it is left out of the package's own lines, and any

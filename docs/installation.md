@@ -47,7 +47,7 @@ export ENTSOE_API_TOKEN="your-token"
 
 Do not commit it: `.gitignore` excludes `.env` files. The API carries the token
 as a query parameter, so the client removes it from every error message. It is
-never written to disk or used in a cache filename. The command line reads the
+never written to disk. The command line reads the
 token only from `ENTSOE_API_TOKEN`, so it never ends up in your shell history.
 
 The test suite does not need a token.

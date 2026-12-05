@@ -6,7 +6,7 @@ Register on the Transparency Platform, then ask for "Restful API access" by emai
 to ``transparency@entsoe.eu``. The token is read from the ``ENTSOE_API_TOKEN``
 environment variable or passed to :class:`EntsoeClient`. It is sent as a query
 parameter, so this module redacts it from every error message and log record
-and never writes it to disk (cache files are keyed by query, not by token).
+and never writes it to disk.
 Requests go through a :class:`requests.Session`.
 """
 
@@ -16,7 +16,6 @@ import itertools
 import os
 import time
 import urllib.parse
-from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, overload
 
 import pandas as pd
@@ -38,6 +37,8 @@ from pyentsoe.exceptions import (
 from pyentsoe.parse import parse_prices, raise_for_acknowledgement
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     import polars as pl
 
 DEFAULT_BASE_URL = "https://web-api.tp.entsoe.eu/api"
@@ -61,11 +62,6 @@ RATE_LIMIT = RateLimit(
 # Reads a numeric ``Retry-After`` on a 503 and caps how long it is waited out:
 # a longer wait than this ends the retries.
 _RETRY_AFTER = RetryPolicy(retry_after_statuses=frozenset({503}))
-
-# How long after a request chunk ends before its answer is final and may be
-# cached. Day-ahead prices are published the day before delivery; the margin
-# leaves room for late publications and corrections.
-_SETTLE = pd.Timedelta(days=7)
 
 # Network failures worth another attempt: refused or dropped connections (which
 # include connect timeouts), read timeouts and a body cut off mid-transfer.
@@ -179,8 +175,8 @@ class EntsoeClient:
     """
     Client for the ENTSO-E Transparency Platform.
 
-    Every request goes through :meth:`raw`, which adds the token, reads and
-    writes the optional cache, and retries transient failures. HTTP goes
+    Every request goes through :meth:`raw`, which adds the token and retries
+    transient failures. HTTP goes
     through a :class:`requests.Session`, created by the client or passed in.
     """
 
@@ -189,7 +185,6 @@ class EntsoeClient:
         token: str | None = None,
         *,
         base_url: str = DEFAULT_BASE_URL,
-        cache_dir: str | Path | None = None,
         timeout: float = 120,
         max_retries: int = 3,
         retry_backoff: float = 2.0,
@@ -204,10 +199,6 @@ class EntsoeClient:
                 used. A missing token is an error only when a request is made.
             base_url (str): API root (``http`` or ``https``), overridable for
                 testing.
-            cache_dir (str | Path | None): If given, raw XML responses are cached
-                there, one file per area and chunk. A chunk that ended less
-                than a week ago (or ends in the future) is always fetched
-                again, since its data can still change.
             timeout (float): Seconds to wait for one response.
             max_retries (int): Retries for HTTP 5xx and network errors (HTTP
                 429 is never retried).
@@ -236,9 +227,6 @@ class EntsoeClient:
         if urllib.parse.urlsplit(self.base_url).scheme not in {"http", "https"}:
             msg = f"base_url must be an http(s) URL, got {base_url!r}"
             raise ValueError(msg)
-        self.cache_dir = Path(cache_dir).expanduser() if cache_dir else None
-        if self.cache_dir:
-            self.cache_dir.mkdir(parents=True, exist_ok=True)
         self.timeout = timeout
         self.max_retries = max_retries
         self.retry_backoff = retry_backoff
@@ -285,13 +273,12 @@ class EntsoeClient:
         """
         return text.replace(self._token, "***") if self._token else text
 
-    def raw(self, params: dict[str, str], *, cache_key: str | None = None) -> bytes:
+    def raw(self, params: dict[str, str]) -> bytes:
         """
         GET the API with ``params`` (token added here) and return the XML bytes.
 
         Args:
             params (dict[str, str]): Query parameters other than the token.
-            cache_key (str | None): File stem for the cache; no caching if omitted.
 
         Returns:
             bytes: The response body.
@@ -305,19 +292,10 @@ class EntsoeClient:
                 "variable (ask transparency@entsoe.eu for Restful API access)."
             )
             raise EntsoeAuthError(msg)
-        cache_file = None
-        if self.cache_dir and cache_key:
-            cache_file = self.cache_dir / f"{cache_key}.xml"
-            if cache_file.exists():
-                _log.debug("Cache hit: %s", cache_file.name)
-                return cache_file.read_bytes()
         query = {"securityToken": self._token, **params}
         # Log the parameters we chose, never the token.
         _log.debug("GET %s %s", self.base_url, urllib.parse.urlencode(params))
-        payload = self._fetch(query)
-        if cache_file is not None:
-            cache_file.write_bytes(payload)
-        return payload
+        return self._fetch(query)
 
     def _backoff(self, attempt: int, reason: str, retry_after: float = 0.0) -> None:
         """
@@ -425,39 +403,6 @@ class EntsoeClient:
         raise EntsoeError(msg)
 
     # -- day-ahead prices --------------------------------------------------
-    def _chunk_cache_key(
-        self, code: str, lo: pd.Timestamp, hi: pd.Timestamp
-    ) -> str | None:
-        """
-        Return the cache key for a price chunk, or ``None`` if it is too recent.
-
-        The cache never expires, so it only holds chunks that ended at least
-        :data:`_SETTLE` ago: the API's answer for a more recent chunk can still
-        grow (tomorrow's prices, late publications), and caching it would serve
-        that first, incomplete answer forever. An entry written before its chunk
-        had settled (by an older version of this package) is removed, so it is
-        fetched again.
-
-        Args:
-            code (str): EIC code of the bidding zone.
-            lo (pd.Timestamp): Start of the chunk (UTC).
-            hi (pd.Timestamp): End of the chunk (UTC, exclusive).
-
-        Returns:
-            str | None: The cache file stem, or ``None`` not to cache.
-        """
-        settled = (hi + _SETTLE).timestamp()
-        key = f"A44_{code}_{_api_time(lo)}_{_api_time(hi)}"
-        if time.time() < settled:
-            _log.debug("Not cached, chunk is recent: %s", key)
-            return None
-        if self.cache_dir:
-            cache_file = self.cache_dir / f"{key}.xml"
-            if cache_file.exists() and cache_file.stat().st_mtime < settled:
-                _log.debug("Cache entry saved while recent, ignored: %s", key)
-                cache_file.unlink()
-        return key
-
     def _prices(
         self,
         area: str,
@@ -506,9 +451,8 @@ class EntsoeClient:
                 "periodStart": _api_time(chunk_lo),
                 "periodEnd": _api_time(chunk_hi),
             }
-            key = self._chunk_cache_key(info.code, chunk_lo, chunk_hi)
             try:
-                part = parse_prices(self.raw(params, cache_key=key))
+                part = parse_prices(self.raw(params))
             except NoMatchingDataError:
                 _log.debug(
                     "%s: chunk %d of %d (%s to %s), no data",

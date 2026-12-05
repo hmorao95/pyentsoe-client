@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+### Removed
+
+- **Breaking:** the on-disk response cache is gone. `EntsoeClient` no longer
+  takes `cache_dir`, `EntsoeClient.raw` no longer takes `cache_key`, and the
+  CLI's global `--cache-dir` flag is removed. Every call now goes to the API;
+  a repeated call makes its requests again, still paced by the rate limit
+  (wrapkit's `Throttle`). Provider terms restrict storing their content, so
+  the wrapper keeps no copy of it on disk. Keep what you need with `--out`,
+  `to_parquet` or `update_csv`. A folder you used as `cache_dir` (for example
+  `.cache/entsoe` from the old examples) is no longer read and can be deleted
+  by hand.
+
 ### Changed
 
 - README: the "License" section is now "Data and terms". The MIT License

@@ -17,7 +17,7 @@ SPREAD_TOLERANCE = 0.01
 
 def main() -> None:
     """Fetch March 2024 prices for Portugal and Spain and summarise their spread."""
-    client = EntsoeClient(cache_dir=".cache/entsoe")
+    client = EntsoeClient()
     pt = client.day_ahead_prices("PT", "2024-03-01", "2024-04-01").resample("1h").mean()
     es = client.day_ahead_prices("ES", "2024-03-01", "2024-04-01").resample("1h").mean()
     spread = (pt - es).dropna()
