@@ -8,6 +8,14 @@ Client
    :members:
    :show-inheritance:
 
+Request limit
+-------------
+
+.. data:: pyentsoe.RATE_LIMIT
+
+   The API's limit, 400 requests a minute per token (a ``wrapkit.http.RateLimit``).
+   Every :class:`~pyentsoe.EntsoeClient` waits on a throttle built from it.
+
 Bidding zones
 -------------
 
@@ -39,6 +47,12 @@ Errors
    :show-inheritance:
 
 .. autoexception:: pyentsoe.NoMatchingDataError
+   :show-inheritance:
+
+.. autoexception:: pyentsoe.EntsoeRateLimitError
+   :show-inheritance:
+
+.. autoexception:: pyentsoe.RateLimitError
    :show-inheritance:
 
 Command line

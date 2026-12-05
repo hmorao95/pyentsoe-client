@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+### Changed
+
+- The client now enforces ENTSO-E's limit of 400 requests a minute per token
+  (`pyentsoe.RATE_LIMIT`), with wrapkit's `Throttle`. The throttle runs before
+  every attempt, retries included; before, it slept only after a successful
+  request. Clients of the same API host share one budget in the process. The
+  README has a new "Request limits" section.
+- **Behaviour change:** `throttle` is now the least time between two requests
+  and cannot turn the throttle off. `throttle=None` or `0` means 0.15 s, the
+  limit's spacing (`0` used to mean no pause), and a value below 0.15 s raises
+  `RateLimitError` (re-exported from wrapkit). The default, 0.2 s, is
+  unchanged.
+- **Behaviour change:** HTTP 429 is no longer retried. ENTSO-E bans a token
+  that goes over the limit for about 10 minutes, so retrying after a few
+  seconds could not work. The client raises the new `EntsoeRateLimitError` (an
+  `EntsoeHTTPError`) at once, saying so.
+- A numeric `Retry-After` on HTTP 503 is waited out in full (it was ignored);
+  one longer than 120 s ends the retries.
+- wrapkit is now pinned at
+  [v0.3.1](https://github.com/hmorao95/wrapkit/releases/tag/v0.3.1) (was
+  v0.2.10), for its `RateLimit`, `Throttle` and `RetryPolicy`.
+
 ## [0.2.4] - 2026-12-01
 
 ### Changed

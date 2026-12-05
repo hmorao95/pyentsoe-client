@@ -17,3 +17,12 @@ class EntsoeHTTPError(EntsoeError):
 
 class NoMatchingDataError(EntsoeError):
     """The API has no data for the query (acknowledgement reason code 999)."""
+
+
+class EntsoeRateLimitError(EntsoeHTTPError):
+    """
+    The API answered HTTP 429: the token went over 400 requests a minute.
+
+    ENTSO-E then bans the token for about 10 minutes, so the request is not
+    retried.
+    """

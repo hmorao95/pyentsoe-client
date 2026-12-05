@@ -30,7 +30,9 @@ from pyentsoe import (
     EntsoeClient,
     EntsoeError,
     EntsoeHTTPError,
+    EntsoeRateLimitError,
     NoMatchingDataError,
+    RateLimitError,
     cli,
     lookup,
     parse_prices,
@@ -811,7 +813,7 @@ def test_request_logs_without_the_token(
     assert "HTTP 400 in" in caplog.text
     assert "ES: chunk 1 of 2 (2015-01-01 to 2016-01-01), 2 prices" in caplog.text
     assert "ES: chunk 2 of 2 (2016-01-01 to 2017-01-01), no data" in caplog.text
-    assert "Throttling: sleeping 0.500s" in caplog.text
+    assert "Throttling: sleeping" in caplog.text
     assert "Fetched 2 day-ahead prices for ES in 2 chunk(s)" in caplog.text
     assert canary not in caplog.text
 
@@ -1353,3 +1355,137 @@ def test_cli_tidy_parquet_and_update(cli_facade: cli._Cli, tmp_path: Path) -> No
         cli_facade, command=["day-ahead-prices", *base, "--tidy", "--out", "c.csv"]
     )
     assert pd.read_csv(tmp_path / "outputs" / "c.csv").columns[0] == "date"
+
+
+# -- request limit -----------------------------------------------------------
+def count_waits(client: EntsoeClient, monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """Count the throttle waits of ``client``, one list item per wait."""
+    waits: list[int] = []
+    original = client._limiter.wait
+
+    def wait() -> None:
+        waits.append(1)
+        original()
+
+    monkeypatch.setattr(client._limiter, "wait", wait)
+    return waits
+
+
+def test_rate_limit_is_the_published_one() -> None:
+    """The limit is 400 a minute per token, with its source and read date."""
+    limit = pyentsoe.RATE_LIMIT
+    assert limit.per_minute == 400
+    assert limit.interval == pytest.approx(0.15)
+    assert "12783148966036" in limit.source
+    assert "2026-12-05" in limit.source
+
+
+def test_default_throttle_is_slower_than_the_limit() -> None:
+    """The default keeps 0.2 s between requests, below the limit's 0.15 s."""
+    assert EntsoeClient(FAKE_TOKEN).throttle == pytest.approx(0.2)
+
+
+@pytest.mark.parametrize("throttle", [None, 0], ids=["none", "zero"])
+def test_throttle_cannot_be_disabled(throttle: float | None) -> None:
+    """``None`` or ``0`` means the limit's own spacing, not no throttle."""
+    assert EntsoeClient(FAKE_TOKEN, throttle=throttle).throttle == pytest.approx(0.15)
+
+
+def test_slower_throttle_is_kept() -> None:
+    """A longer pause than the limit's is allowed."""
+    assert EntsoeClient(FAKE_TOKEN, throttle=1.5).throttle == pytest.approx(1.5)
+
+
+def test_faster_throttle_raises() -> None:
+    """Asking for more than 400 requests a minute is refused at construction."""
+    with pytest.raises(RateLimitError, match="400"):
+        EntsoeClient(FAKE_TOKEN, throttle=0.1)
+
+
+def test_clients_share_one_budget() -> None:
+    """Clients of the same API host draw on one request history."""
+    one, two = EntsoeClient(FAKE_TOKEN), EntsoeClient(FAKE_TOKEN, throttle=None)
+    other = EntsoeClient(FAKE_TOKEN, base_url="https://example.test/api")
+    assert one._limiter._state is two._limiter._state
+    assert one._limiter._state is not other._limiter._state
+
+
+def test_every_attempt_waits_on_the_throttle(
+    api: responses.RequestsMock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Retries wait on the throttle too, not only successful requests."""
+    failing(api, (503, b""), requests.ConnectionError("reset"))
+    client = EntsoeClient(FAKE_TOKEN, max_retries=2)
+    waits = count_waits(client, monkeypatch)
+    client.day_ahead_prices("FR", "2020-01-01", "2020-01-02")
+    assert len(waits) == 3
+
+
+def test_every_chunk_waits_and_cache_hits_do_not(
+    fake_api: list[dict[str, str]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each yearly chunk waits on the throttle; a cached chunk does not."""
+    client = EntsoeClient(FAKE_TOKEN, cache_dir=tmp_path)
+    waits = count_waits(client, monkeypatch)
+    client.day_ahead_prices("PT", "2018-01-01", "2020-01-01")
+    assert len(waits) == len(fake_api) == 2
+    client.day_ahead_prices("PT", "2018-01-01", "2020-01-01")
+    assert len(waits) == 2
+
+
+def test_http_429_is_not_retried(api: responses.RequestsMock) -> None:
+    """A 429 means a ban of about 10 minutes: raise at once, no retry."""
+    calls: list[dict[str, str]] = []
+
+    def handler(query: dict[str, str]) -> Outcome:
+        calls.append(query)
+        return 429, b""
+
+    serve(api, handler)
+    with pytest.raises(EntsoeRateLimitError, match="10 minutes") as info:
+        EntsoeClient(FAKE_TOKEN, max_retries=3).day_ahead_prices(
+            "FR", "2020-01-01", "2020-01-02"
+        )
+    assert len(calls) == 1
+    assert isinstance(info.value, EntsoeHTTPError)
+    assert FAKE_TOKEN not in str(info.value)
+
+
+def answer_503(api: responses.RequestsMock, retry_after: str) -> list[int]:
+    """Answer one 503 with ``Retry-After``, then a document; count the calls."""
+    calls: list[int] = []
+
+    def callback(
+        _request: requests.PreparedRequest,
+    ) -> tuple[int, dict[str, str], bytes]:
+        calls.append(1)
+        if len(calls) == 1:
+            return 503, {"Retry-After": retry_after}, b""
+        return 200, {}, day_document(pd.Timestamp("2020-01-01", tz="UTC"))
+
+    api.add_callback(responses.GET, client_module.DEFAULT_BASE_URL, callback=callback)
+    return calls
+
+
+def test_retry_after_is_honoured_in_full(
+    api: responses.RequestsMock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A 503 with ``Retry-After: 45`` waits 45 s, not the shorter backoff."""
+    sleeps: list[float] = []
+    monkeypatch.setattr("time.sleep", sleeps.append)
+    calls = answer_503(api, "45")
+    EntsoeClient(FAKE_TOKEN, max_retries=2).day_ahead_prices(
+        "FR", "2020-01-01", "2020-01-02"
+    )
+    assert len(calls) == 2
+    assert 45.0 in sleeps
+
+
+def test_long_retry_after_is_not_cut_short(api: responses.RequestsMock) -> None:
+    """A ``Retry-After`` longer than 120 s ends the retries instead."""
+    calls = answer_503(api, "600")
+    with pytest.raises(EntsoeHTTPError, match="HTTP 503"):
+        EntsoeClient(FAKE_TOKEN, max_retries=2).day_ahead_prices(
+            "FR", "2020-01-01", "2020-01-02"
+        )
+    assert len(calls) == 1

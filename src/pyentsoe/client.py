@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, Any, Literal, overload
 import pandas as pd
 import requests
 from wrapkit.frames import period_end, period_start
+from wrapkit.http import RateLimit, RateLimitError, RetryPolicy, Throttle
 from wrapkit.log import RedactFilter, package_logger
 
 from pyentsoe._frames import as_polars as as_polars_frame
@@ -31,6 +32,7 @@ from pyentsoe.exceptions import (
     EntsoeAuthError,
     EntsoeError,
     EntsoeHTTPError,
+    EntsoeRateLimitError,
     NoMatchingDataError,
 )
 from pyentsoe.parse import parse_prices, raise_for_acknowledgement
@@ -40,9 +42,25 @@ if TYPE_CHECKING:
 
 DEFAULT_BASE_URL = "https://web-api.tp.entsoe.eu/api"
 TOKEN_ENV = "ENTSOE_API_TOKEN"  # ruff: ignore[hardcoded-password-string] - the variable name, not a token
-_RETRY_CODES = (429, 500, 502, 503, 504)
+_RETRY_CODES = (500, 502, 503, 504)
 _HTTP_BAD_REQUEST = 400
 _HTTP_UNAUTHORIZED = 401
+_HTTP_TOO_MANY = 429
+
+#: The API's request limit: 400 requests a minute per token. A token that goes
+#: over it is banned for about 10 minutes. Every request waits on a throttle
+#: built from this limit, so the client never sends faster.
+RATE_LIMIT = RateLimit(
+    per_minute=400,
+    source=(
+        "https://transparencyplatform.zendesk.com/hc/en-us/articles/12783148966036"
+        " (read 2026-12-05)"
+    ),
+)
+
+# Reads a numeric ``Retry-After`` on a 503 and caps how long it is waited out:
+# a longer wait than this ends the retries.
+_RETRY_AFTER = RetryPolicy(retry_after_statuses=frozenset({503}))
 
 # How long after a request chunk ends before its answer is final and may be
 # cached. Day-ahead prices are published the day before delivery; the margin
@@ -175,7 +193,7 @@ class EntsoeClient:
         timeout: float = 120,
         max_retries: int = 3,
         retry_backoff: float = 2.0,
-        throttle: float = 0.2,
+        throttle: float | None = 0.2,
         session: requests.Session | None = None,
     ) -> None:
         """
@@ -191,10 +209,16 @@ class EntsoeClient:
                 than a week ago (or ends in the future) is always fetched
                 again, since its data can still change.
             timeout (float): Seconds to wait for one response.
-            max_retries (int): Retries for HTTP 429, 5xx and network errors.
+            max_retries (int): Retries for HTTP 5xx and network errors (HTTP
+                429 is never retried).
             retry_backoff (float): Base of the exponential backoff, in seconds.
-            throttle (float): Pause after each request, in seconds. The API
-                allows 400 requests a minute; the default stays below that.
+            throttle (float | None): Least time between two requests, in
+                seconds, counted before every attempt (retries included). The
+                API allows 400 requests a minute per token
+                (:data:`RATE_LIMIT`, one request every 0.15 s); the default
+                0.2 s stays below that. A larger value slows down; ``None`` or
+                ``0`` means the limit's own spacing, not no throttle. Clients
+                with the same API host share one budget in this process.
             session (requests.Session | None): A pre-configured session (for
                 proxies, adapters or connection pooling), used exactly as
                 passed, headers untouched. If omitted, the client creates one
@@ -202,6 +226,9 @@ class EntsoeClient:
 
         Raises:
             ValueError: If ``base_url`` is not an ``http`` or ``https`` URL.
+            RateLimitError: If ``throttle`` is shorter than the 0.15 s the
+                API's limit allows (a ``wrapkit.http.RateLimitError``, a
+                ``ValueError``).
         """
         self._token = token or os.environ.get(TOKEN_ENV)
         _register_secret(self._token)
@@ -215,7 +242,19 @@ class EntsoeClient:
         self.timeout = timeout
         self.max_retries = max_retries
         self.retry_backoff = retry_backoff
-        self.throttle = throttle
+        if throttle and throttle < RATE_LIMIT.interval:
+            msg = (
+                f"throttle={throttle} s is shorter than the API allows: 400 requests "
+                f"a minute per token, one every {RATE_LIMIT.interval:g} s."
+            )
+            raise RateLimitError(msg)
+        self._limiter = Throttle(
+            1.0 / throttle if throttle else None,
+            _log,
+            limit=RATE_LIMIT,
+            key=urllib.parse.urlsplit(self.base_url).netloc,
+        )
+        self.throttle = self._limiter.interval
         if session is None:
             session = requests.Session()
             # Assign rather than ``setdefault``: a new session already carries
@@ -280,15 +319,17 @@ class EntsoeClient:
             cache_file.write_bytes(payload)
         return payload
 
-    def _backoff(self, attempt: int, reason: str) -> None:
+    def _backoff(self, attempt: int, reason: str, retry_after: float = 0.0) -> None:
         """
         Sleep before retry number ``attempt + 1``, logging why at WARNING.
 
         Args:
             attempt (int): The zero-based attempt that just failed.
             reason (str): What went wrong, e.g. ``HTTP 503``.
+            retry_after (float): The server's ``Retry-After`` in seconds; the
+                wait is never shorter.
         """
-        delay = self.retry_backoff**attempt
+        delay = max(self.retry_backoff**attempt, retry_after)
         _log.warning(
             "%s; retrying in %.1fs (attempt %d of %d)",
             reason,
@@ -300,7 +341,13 @@ class EntsoeClient:
 
     def _fetch(self, query: dict[str, str]) -> bytes:
         """
-        GET the base URL, retrying HTTP 429, 5xx and network errors.
+        GET the base URL, retrying HTTP 5xx and network errors.
+
+        Every attempt, retries included, first waits on the client's throttle.
+        HTTP 429 is not retried: it means the token went over 400 requests a
+        minute, and ENTSO-E then bans it for about 10 minutes, longer than any
+        retry would wait. A numeric ``Retry-After`` on a 503 is waited out in
+        full; one longer than 120 s ends the retries.
 
         Args:
             query (dict[str, str]): The query parameters, token included.
@@ -310,6 +357,8 @@ class EntsoeClient:
 
         Raises:
             EntsoeAuthError: On HTTP 401.
+            EntsoeRateLimitError: On HTTP 429 (the token is banned for about
+                10 minutes).
             EntsoeHTTPError: On an HTTP error that retries did not fix.
             EntsoeError: On a network error that retries did not fix, or any
                 other failure to send the request; the message has the token
@@ -317,6 +366,7 @@ class EntsoeClient:
         """
         last: Exception | str | None = None
         for attempt in range(self.max_retries + 1):
+            self._limiter.wait()
             started = time.monotonic()
             try:
                 response = self.session.get(
@@ -341,8 +391,25 @@ class EntsoeClient:
                     raise EntsoeAuthError(msg)
                 if status == _HTTP_BAD_REQUEST and payload:
                     raise_for_acknowledgement(payload)
-                if status in _RETRY_CODES and attempt < self.max_retries:
-                    self._backoff(attempt, f"HTTP {status}")
+                if status == _HTTP_TOO_MANY:
+                    msg = (
+                        "ENTSO-E returned HTTP 429: the token went over the limit of "
+                        "400 requests a minute and is banned for about 10 minutes. "
+                        "Wait before trying again, and check that no other process "
+                        "uses the same token."
+                    )
+                    raise EntsoeRateLimitError(msg)
+                header = response.headers.get("Retry-After")
+                if (
+                    status in _RETRY_CODES
+                    and attempt < self.max_retries
+                    and not _RETRY_AFTER.gives_up(status, header)
+                ):
+                    self._backoff(
+                        attempt,
+                        f"HTTP {status}",
+                        _RETRY_AFTER.retry_after(status, header) or 0.0,
+                    )
                     last = f"HTTP {status}"
                     continue
                 msg = f"ENTSO-E returned HTTP {status}"
@@ -353,9 +420,6 @@ class EntsoeClient:
                 time.monotonic() - started,
                 len(payload),
             )
-            if self.throttle:
-                _log.debug("Throttling: sleeping %.3fs", self.throttle)
-                time.sleep(self.throttle)
             return payload
         msg = self._redact(f"ENTSO-E request failed after retries: {last}")
         raise EntsoeError(msg)

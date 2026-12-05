@@ -47,13 +47,37 @@ repository.
 
 ## Retries, throttling and caching
 
-HTTP 429 and 5xx are retried with exponential backoff, a small throttle keeps
-calls below the limit of 400 a minute, and raw responses can be cached on disk
-for reproducibility. The knobs are keyword arguments of
+HTTP 5xx and network errors are retried with exponential backoff, a throttle
+keeps calls below the limit of 400 a minute (see "Request limits" below),
+and raw responses can be cached on disk for reproducibility. The knobs are keyword arguments of
 {py:class}`~pyentsoe.EntsoeClient`: `max_retries`, `retry_backoff`, `throttle`,
 `timeout` and `cache_dir` (no cache unless given; one file per area and chunk;
 a chunk that ended less than a week ago is always fetched again).
 On the command line, `--cache-dir` turns the cache on.
+
+## Request limits
+
+ENTSO-E allows 400 requests a minute per API token
+([API Rate Limit Part 1](https://transparencyplatform.zendesk.com/hc/en-us/articles/12783148966036), read 5 December 2026). A token that goes over
+it is banned for about 10 minutes.
+
+The client enforces the limit: before every request, retries included, it
+waits so that at least 0.15 s separate two requests. The default `throttle` of
+0.2 s is slower still. Clients in one process that call the same API host
+share one budget, across instances and threads. Cached chunks do not wait.
+
+- Slow down with a larger `throttle`, e.g. `EntsoeClient(throttle=1.0)`.
+- A `throttle` below 0.15 s raises {py:class}`~pyentsoe.RateLimitError` (from wrapkit, a
+  `ValueError`). `throttle=None` or `0` means 0.15 s; it no longer turns the
+  throttle off.
+- HTTP 429 means the token is already banned. The client does not retry it and
+  raises {py:class}`~pyentsoe.EntsoeRateLimitError` at once; wait about 10 minutes.
+- A numeric `Retry-After` on a 503 is waited out in full; one longer than
+  120 s ends the retries.
+- ENTSO-E sets no daily quota, so the client never raises `QuotaExhausted`.
+- The limit counts per token, not per process. Separate processes, or machines,
+  that use the same token are not coordinated: keep their total below 400 a
+  minute.
 
 ## Tidy output
 
@@ -159,5 +183,6 @@ kept in `--log-file`).
 Every error derives from {py:class}`~pyentsoe.EntsoeError`:
 {py:class}`~pyentsoe.EntsoeAuthError` when the token is missing or rejected,
 {py:class}`~pyentsoe.EntsoeHTTPError` when an HTTP error survives the retries,
+{py:class}`~pyentsoe.EntsoeRateLimitError` (an `EntsoeHTTPError`) on HTTP 429,
 and {py:class}`~pyentsoe.NoMatchingDataError` when the API has no data for the
 whole query.

@@ -29,9 +29,10 @@ call and has a few format quirks. This client handles them:
   range is skipped. If the whole range is empty, `NoMatchingDataError` is raised.
 - **German zone split.** `day_ahead_prices_spliced` joins DE-AT-LU (before
   2018-10-01) and DE-LU (after) into one German series.
-- **Retries and caching.** HTTP 429 and 5xx are retried with exponential
-  backoff, a small throttle keeps calls below the limit of 400 a minute, and raw
-  responses can be cached on disk for reproducibility.
+- **Retries and caching.** HTTP 5xx and network errors are retried with
+  exponential backoff, a throttle keeps calls below the limit of 400 a minute
+  (see [Request limits](#request-limits)), and raw responses can be cached on
+  disk for reproducibility.
 
 You need a free personal token. Register on the Transparency Platform, then
 email `transparency@entsoe.eu` with the subject "Restful API access". The client
@@ -153,6 +154,30 @@ German series.
 client.to_parquet("pt.parquet", "PT", "2024-01-01", "2025-01-01")  # time, price
 client.to_parquet("pt_tidy.parquet", "PT", "2024-01-01", "2025-01-01", tidy=True)
 ```
+
+## Request limits
+
+ENTSO-E allows 400 requests a minute per API token
+([API Rate Limit Part 1](https://transparencyplatform.zendesk.com/hc/en-us/articles/12783148966036), read 5 December 2026). A token that goes over
+it is banned for about 10 minutes.
+
+The client enforces the limit: before every request, retries included, it
+waits so that at least 0.15 s separate two requests. The default `throttle` of
+0.2 s is slower still. Clients in one process that call the same API host
+share one budget, across instances and threads. Cached chunks do not wait.
+
+- Slow down with a larger `throttle`, e.g. `EntsoeClient(throttle=1.0)`.
+- A `throttle` below 0.15 s raises `RateLimitError` (from wrapkit, a
+  `ValueError`). `throttle=None` or `0` means 0.15 s; it no longer turns the
+  throttle off.
+- HTTP 429 means the token is already banned. The client does not retry it and
+  raises `EntsoeRateLimitError` at once; wait about 10 minutes.
+- A numeric `Retry-After` on a 503 is waited out in full; one longer than
+  120 s ends the retries.
+- ENTSO-E sets no daily quota, so the client never raises `QuotaExhausted`.
+- The limit counts per token, not per process. Separate processes, or machines,
+  that use the same token are not coordinated: keep their total below 400 a
+  minute.
 
 ## Command line
 
