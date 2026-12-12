@@ -80,6 +80,15 @@ site is built and uploaded as an artifact, not deployed.
 Do not weaken the gate to make it pass. Fix the code, or if a rule is genuinely
 wrong for a case, add a narrowly-scoped ignore with a comment explaining why.
 
+`uvx pre-commit run --all-files` runs the hooks in `.pre-commit-config.yaml`
+(install them once with `uvx pre-commit install`). Besides ruff, codespell,
+mypy and ty they validate `pyproject.toml` (validate-pyproject), check that
+`uv.lock` matches it (uv-lock) and lint the workflows (zizmor, actionlint,
+check-github-workflows). mypy and ty run through `uv run` at the locked
+versions; every other hook is pinned to a commit SHA. Update them with
+`uvx pre-commit autoupdate --freeze`, then set ruff and codespell back to the
+versions in `uv.lock` if it moved them past those.
+
 ## Conventions
 
 - **Docstrings**: verbose Google style: a summary line, an explanatory
@@ -100,7 +109,9 @@ wrong for a case, add a narrowly-scoped ignore with a comment explaining why.
 - **Date ranges**: `start`/`end` are inclusive periods. A date or timestamp
   `end` is the exclusive upper instant; a year, quarter or month `end` covers
   that whole period (`_end_utc`), so `--start 2023 --end 2023` is all of 2023.
-- **Secrets**: the token travels as the `securityToken` query parameter, so it
+- **Secrets**: the token comes only from the `ENTSOE_API_TOKEN` environment
+  variable or the `EntsoeClient` constructor. It travels as the
+  `securityToken` query parameter, so it
   is never logged, written to a file or accepted as a CLI flag, every error message passes through `_redact`, and log records
   pass through `_REDACT_FILTER` (a `wrapkit.log.RedactFilter`: the
   `securityToken` pattern plus registered tokens), which sits on `pyentsoe`,
@@ -131,6 +142,35 @@ wrong for a case, add a narrowly-scoped ignore with a comment explaining why.
   groups in `pyproject.toml`.
 - A dependency used only indirectly (not imported) must be added to
   `[tool.deptry.per_rule_ignores] DEP002`.
+
+## Writing for human readers
+
+- Code comments, docstrings, docs, changelog entries, commit messages and PR
+  descriptions are read later by someone who was not in the session that
+  produced them. Write them for that reader.
+- Describe the final code and facts you checked. Lead with the behaviour a
+  user sees, or the problem being fixed, before the implementation, and spell
+  functions, files and parameters exactly as the code does.
+- Leave out abandoned approaches, intermediate edits, the tools and local
+  commands used, branch or draft status and the session's history, unless the
+  reader needs them.
+- A PR description says what changed and why. It does not repeat the checks CI
+  runs; it does mention what CI cannot show, such as a run against the live
+  API or a decision about the source's data terms.
+- Keep useful existing comments; change them only when the change makes them
+  wrong.
+- Before finishing, reread every text you changed as a reader with none of the
+  session's context.
+
+## Code review
+
+- Review thoroughly: report bugs, regressions, missing or weak tests, unclear
+  code, needless complexity and departures from this guide.
+- Number the findings, order them from most to least severe, give the file and
+  line of each and say whether it blocks the merge.
+- Review the change itself: leave pre-existing problems in untouched code out
+  of it, and do not hold human authors to rules meant only for agents (such as
+  committing as the repo owner).
 
 ## Git and releases
 
