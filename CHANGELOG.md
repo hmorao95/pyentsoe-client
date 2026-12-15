@@ -57,6 +57,12 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ### Security
 
+- Requires wrapkit 0.5 from PyPI (was v0.3.1, installed from GitHub by tag),
+  which carries wrapkit 0.4.1's security fixes. An unexpected CLI error
+  printed its traceback, with the `securityToken` in a request URL, in clear;
+  it is now masked and exits 1. A token logged by a child logger reached the
+  console and `--log-file` unmasked. (Its third fix, Excel formulas stored
+  as text, does not apply: `pyentsoe` writes no Excel.)
 - The workflows pin every action to a commit SHA, check out without keeping
   the token, and run with read-only permissions unless a job needs more.
   Dependabot waits seven days before proposing a new release.

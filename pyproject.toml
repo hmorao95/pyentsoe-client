@@ -19,7 +19,7 @@ dependencies = [
     "pandas>=2.2",
     "pyarrow>=15.0",
     "requests>=2.34.2",
-    "wrapkit @ git+https://github.com/hmorao95/wrapkit@v0.3.1",
+    "wrapkit>=0.5,<0.6",
 ]
 
 [project.urls]
@@ -67,10 +67,6 @@ default-groups = ["dev", "typing"]
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
-
-[tool.hatch.metadata]
-# wrapkit is installed from GitHub by tag (it is not on PyPI).
-allow-direct-references = true
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/pyentsoe"]

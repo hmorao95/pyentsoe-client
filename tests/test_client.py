@@ -764,6 +764,27 @@ def test_main_turns_errors_into_exit_code(
     assert "Error: no token" in capsys.readouterr().err
 
 
+def test_main_masks_the_token_in_an_unexpected_traceback(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """An unexpected error exits 1 and its printed traceback has the token masked."""
+    canary = "44444444-canary-0000-000000000000"
+    EntsoeClient(canary)
+
+    def boom(*_a: object, **_k: object) -> None:
+        msg = f"failed at https://web-api.tp.entsoe.eu/api?securityToken={canary}"
+        raise RuntimeError(msg)
+
+    monkeypatch.setattr(fire, "Fire", boom)
+    with pytest.raises(SystemExit) as exc:
+        cli.main()
+    assert exc.value.code == 1
+    err = capsys.readouterr().err
+    assert "RuntimeError: failed at" in err
+    assert "securityToken=***" in err
+    assert canary not in err
+
+
 def test_module_entry_point(monkeypatch: pytest.MonkeyPatch) -> None:
     """``python -m pyentsoe`` runs the CLI."""
     seen: list[object] = []
