@@ -29,7 +29,9 @@ Issues = "https://github.com/hmorao95/entsoe-api/issues"
 "Data source" = "https://transparency.entsoe.eu/"
 
 [project.scripts]
-pyentsoe = "pyentsoe.cli:main"
+# cli(), not main() directly: the console-script wrapper passes the entry
+# point's return value to sys.exit; cli() returns None and sets UTF-8 pipes.
+pyentsoe = "pyentsoe.cli:cli"
 
 [project.optional-dependencies]
 polars = [

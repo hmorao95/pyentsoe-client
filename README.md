@@ -7,6 +7,7 @@
 [![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
 [![Checked with mypy](https://img.shields.io/badge/mypy-checked-2a6db2.svg)](https://mypy-lang.org/)
 [![pre-commit](https://img.shields.io/badge/pre--commit-enabled-brightgreen?logo=pre-commit)](https://github.com/pre-commit/pre-commit)
+[![zizmor](https://img.shields.io/badge/%F0%9F%8C%88-zizmor-white?labelColor=white)](https://zizmor.sh/)
 [![Keep a Changelog](https://img.shields.io/badge/changelog-Keep%20a%20Changelog-orange.svg)](CHANGELOG.md)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
@@ -245,6 +246,49 @@ uv run sphinx-build -W --keep-going -b html docs docs/_build/html
 ```
 
 then open `docs/_build/html/index.html`.
+
+## Layout
+
+<!-- docs-layout-start -->
+
+The package follows the [layout shared by every wrapkit-based
+wrapper](https://github.com/hmorao95/wrapkit#wrapper-layout): `client.py` is
+the only module that makes HTTP requests and `cli.py` holds the command line
+and its entry point `pyentsoe.cli:cli`.
+
+```text
+src/pyentsoe/
+  __init__.py         Public package interface for `pyentsoe`.
+  __main__.py         Run the command-line interface as `python -m pyentsoe`.
+  _frames.py          Private helpers for the opt-in outputs and the
+                      incremental CSV updates.
+  areas.py            Bidding-zone codes (EIC) for the ENTSO-E Transparency
+                      Platform.
+  cli.py              Command-line interface for `pyentsoe`, built with
+                      python-fire.
+  client.py           A small client for the ENTSO-E Transparency Platform REST
+                      API.
+  exceptions.py       Exceptions raised by pyentsoe.
+  parse.py            Parse ENTSO-E XML market documents into pandas objects.
+tests/
+  conftest.py         Shared pytest fixtures: the network mock, fake APIs, CLI
+                      facade and logger cleanup.
+  fakes.py            Canned ENTSO-E answers for the offline tests.
+  test_areas.py       Tests for `pyentsoe.areas`.
+  test_cli.py         Tests for `pyentsoe.cli`; the network is faked
+                      throughout.
+  test_client.py      Tests for `pyentsoe.client`; the network is faked
+                      throughout.
+  test_exceptions.py  Tests for `pyentsoe.exceptions`.
+  test_frames.py      Tests for `pyentsoe._frames`: tidy output, polars,
+                      Parquet and incremental updates.
+  test_init.py        Tests for the package interface: exports and versions.
+  test_main.py        Tests for `python -m pyentsoe`.
+  test_parse.py       Tests for `pyentsoe.parse`; no network.
+docs/                 Sphinx site.
+```
+
+<!-- docs-layout-end -->
 
 ## Development
 

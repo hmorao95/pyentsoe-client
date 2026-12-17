@@ -24,9 +24,13 @@ Layout:
     incremental helpers are the wrapper's own: they compare the tz-aware
     `time` key in UTC.
   - `exceptions.py`: the `EntsoeError` hierarchy.
-  - `cli.py`: the fire CLI (`_Cli`, `main`).
-  - `__init__.py` re-exports the public API; `__main__.py` enables `python -m`.
-- `tests/`: offline pytest suite (no API calls).
+  - `cli.py`: the fire CLI (`_Cli`, `main`) and `cli()`, the console-script
+    target.
+  - `__init__.py` re-exports the public API and defines `__version__`;
+    `__main__.py` enables `python -m pyentsoe`.
+- `tests/`: offline pytest suite (no API calls): one `test_<module>.py` per
+  module, the canned XML and fake-API helpers in `fakes.py`, shared fixtures
+  in `conftest.py`.
 - `examples/`: runnable scripts; linted and type-checked like the package.
 - `outputs/`: default destination for CLI extracts (gitignored).
 
@@ -129,11 +133,13 @@ versions in `uv.lock` if it moved them past those.
 ## Tests
 
 - Never hit the network. An autouse `responses.RequestsMock` fixture (`api` in
-  `tests/test_client.py`) intercepts every `requests` call, and an unregistered
-  URL fails. Serve answers with the fakes there (`fake_api`, `serve`,
-  `failing`); build XML with `document`, `time_series` and `period`.
+  `tests/conftest.py`) intercepts every `requests` call, and an unregistered
+  URL fails. Serve answers with the `fake_api` fixture or the helpers in
+  `tests/fakes.py` (`serve`, `failing`); build XML with `document`,
+  `time_series` and `period`.
   `time.sleep` is stubbed.
-- CLI tests drive fire directly: `fire.Fire(cli, command=[...])`.
+- CLI tests drive fire directly: `fire.Fire(cli._Cli, command=[...])`, or
+  use the `cli_facade` fixture.
 - Add tests for every new behavior; keep coverage healthy.
 
 ## Dependencies
@@ -189,5 +195,5 @@ versions in `uv.lock` if it moved them past those.
   publish to PyPI. The package is not on PyPI.
   `.github/workflows/publish.yml` (uv build + `uv publish` via PyPI Trusted
   Publishing, no token) runs only by hand (`workflow_dispatch`); run it on the
-  release tag so it re-checks that the tag, `pyproject` and `CITATION` versions
-  agree, after setting up the `pypi` environment and a trusted publisher.
+  release tag so it re-checks that the tag, `pyproject`, `CITATION` and `__version__`
+  versions agree, after setting up the `pypi` environment and a trusted publisher.

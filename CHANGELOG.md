@@ -23,6 +23,11 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 - Require wrapkit 0.7 (`wrapkit>=0.7,<0.8`).
 - Require wrapkit 0.6 (`wrapkit>=0.6,<0.7`).
+- Moved further towards the standard wrapper layout: the console script now
+  targets `pyentsoe.cli:cli`, which runs `main()` and writes UTF-8 when its
+  output is piped; `exceptions.py` also re-exports `RateLimitError`; the
+  single test file is split into one `test_<module>.py` per module. Public
+  imports from `pyentsoe` and the CLI's commands and flags are unchanged.
 - **Breaking:** Python 3.12 is now the minimum supported version (3.10
   reached end of life in October 2026); 3.10 and 3.11 users keep the last
   release that supports them. CI runs on 3.12.

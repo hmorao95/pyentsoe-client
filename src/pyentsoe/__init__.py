@@ -21,8 +21,6 @@ Exports:
 
 from __future__ import annotations
 
-from wrapkit.http import RateLimitError
-
 from pyentsoe.areas import AREAS, Area, lookup
 from pyentsoe.cli import main
 from pyentsoe.client import RATE_LIMIT, EntsoeClient
@@ -32,6 +30,7 @@ from pyentsoe.exceptions import (
     EntsoeHTTPError,
     EntsoeRateLimitError,
     NoMatchingDataError,
+    RateLimitError,
 )
 from pyentsoe.parse import parse_prices
 
@@ -50,4 +49,6 @@ __all__ = [
     "main",
     "parse_prices",
 ]
+
+#: The package version (kept equal to pyproject.toml and CITATION.cff).
 __version__ = "0.3.0"

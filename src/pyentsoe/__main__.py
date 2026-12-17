@@ -1,14 +1,10 @@
 """
-Module entry point enabling ``python -m pyentsoe``.
+Run the command-line interface as ``python -m pyentsoe``.
 
-Running the package as a module delegates to :func:`pyentsoe.cli.main`, which
-launches the Fire-generated command-line interface, like the ``pyentsoe``
-console script.
+The ``pyentsoe`` console script runs the same :func:`pyentsoe.cli.cli`.
 """
 
-from __future__ import annotations
-
-from pyentsoe.cli import main
+from pyentsoe.cli import cli
 
 if __name__ == "__main__":
-    main()
+    cli()

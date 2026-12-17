@@ -1,6 +1,23 @@
-"""Exceptions raised by pyentsoe."""
+"""
+Exceptions raised by pyentsoe.
+
+Every error the API or the client raises derives from :class:`EntsoeError`.
+A client asked to go faster than ``RATE_LIMIT`` raises wrapkit's
+``RateLimitError``, re-exported here and from :mod:`pyentsoe`.
+"""
 
 from __future__ import annotations
+
+from wrapkit.http import RateLimitError
+
+__all__ = [
+    "EntsoeAuthError",
+    "EntsoeError",
+    "EntsoeHTTPError",
+    "EntsoeRateLimitError",
+    "NoMatchingDataError",
+    "RateLimitError",
+]
 
 
 class EntsoeError(Exception):

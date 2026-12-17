@@ -1,0 +1,214 @@
+"""Tests for :mod:`pyentsoe._frames`: tidy output, polars, Parquet and incremental updates."""
+
+from __future__ import annotations
+
+import logging
+import sys
+from typing import TYPE_CHECKING
+
+import pandas as pd
+import pytest
+
+from fakes import (
+    FAKE_TOKEN,
+)
+from pyentsoe import (
+    EntsoeClient,
+)
+from pyentsoe._frames import finish_tidy  # ruff: ignore[import-private-name] - tests exercise the helper directly
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+# -- tidy, polars, parquet and incremental updates ------------------------
+
+
+def test_default_output_is_unchanged(
+    price_api: list[float], entsoe: EntsoeClient
+) -> None:
+    """Without the switches the method still returns the price series."""
+    prices = entsoe.day_ahead_prices("PT", "2020-01-01", "2020-01-02")
+    assert isinstance(prices, pd.Series)
+    assert prices.name == "price"
+    assert list(prices) == [10.0, 20.0, 30.0]
+
+
+def test_tidy_columns_dtypes_and_utc_dates(
+    price_api: list[float], entsoe: EntsoeClient
+) -> None:
+    """tidy=True gives date (UTC, naive), area, value, unit; tz is ignored."""
+    frame = entsoe.day_ahead_prices(
+        "PT", "2020-01-01", "2020-01-02", tz="local", tidy=True
+    )
+    assert list(frame.columns) == ["date", "area", "value", "unit"]
+    assert frame["date"].dtype == "datetime64[ns]"
+    assert frame["area"].dtype == "string"
+    assert frame["value"].dtype == "float64"
+    assert isinstance(frame["unit"].dtype, pd.StringDtype)
+    assert frame["date"].iloc[0] == pd.Timestamp("2020-01-01 00:00")
+    assert set(frame["area"]) == {"PT"}
+    assert set(frame["unit"]) == {"EUR/MWh"}
+    assert list(frame.index) == [0, 1, 2]
+
+
+def test_tidy_coerces_non_numeric_and_sorts() -> None:
+    """Non-numeric values become NaN; rows sort by the dimensions, then date."""
+    frame = pd.DataFrame(
+        {
+            "date": ["2020-01-02", "2020-01-01", "2020-01-01"],
+            "area": ["PT", "PT", "FR"],
+            "value": ["1.5", "n/a", 3],
+            "unit": [None, "EUR/MWh", "EUR/MWh"],
+        }
+    )
+    tidy = finish_tidy(frame, ["area"])
+    assert list(tidy["area"]) == ["FR", "PT", "PT"]
+    assert list(tidy["date"].dt.day) == [1, 1, 2]
+    assert pd.isna(tidy["value"].iloc[1])
+    assert tidy["unit"].iloc[2] is pd.NA
+
+
+def test_spliced_tidy_reports_one_area(
+    fake_api: list[dict[str, str]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The spliced German series is a single ``DE_LU`` area in the tidy shape."""
+    monkeypatch.setenv("ENTSOE_API_TOKEN", FAKE_TOKEN)
+    frame = EntsoeClient().day_ahead_prices_spliced(
+        "2018-09-30", "2018-10-02", tidy=True
+    )
+    assert set(frame["area"]) == {"DE_LU"}
+    assert frame["date"].is_monotonic_increasing
+
+
+def test_as_polars(price_api: list[float], entsoe: EntsoeClient) -> None:
+    """as_polars returns polars frames in both shapes."""
+    pl = pytest.importorskip("polars")
+    default = entsoe.day_ahead_prices("PT", "2020-01-01", "2020-01-02", as_polars=True)
+    assert isinstance(default, pl.DataFrame)
+    assert default.columns == ["time", "price"]
+    tidy = entsoe.day_ahead_prices_spliced(
+        "2020-01-01", "2020-01-02", tidy=True, as_polars=True
+    )
+    assert tidy.columns == ["date", "area", "value", "unit"]
+
+
+def test_as_polars_without_polars(
+    price_api: list[float], entsoe: EntsoeClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A missing polars install raises an ImportError naming the extra."""
+    monkeypatch.setitem(sys.modules, "polars", None)
+    with pytest.raises(ImportError, match=r'pip install "entsoe-api\[polars\]"'):
+        entsoe.day_ahead_prices("PT", "2020-01-01", "2020-01-02", as_polars=True)
+
+
+@pytest.mark.parametrize("tidy", [False, True])
+def test_to_parquet_round_trip(
+    price_api: list[float], entsoe: EntsoeClient, tmp_path: Path, *, tidy: bool
+) -> None:
+    """The Parquet file reads back equal to the fetched frame."""
+    path = entsoe.to_parquet(
+        tmp_path / "p.parquet", "PT", "2020-01-01", "2020-01-02", tidy=tidy
+    )
+    expected = entsoe._frame("PT", "2020-01-01", "2020-01-02", tidy=tidy)
+    pd.testing.assert_frame_equal(pd.read_parquet(path), expected)
+
+
+def test_to_parquet_spliced(fake_api: list[dict[str, str]], tmp_path: Path) -> None:
+    """``DE_SPLICED`` selects the spliced German series, honouring ``tz``."""
+    client = EntsoeClient(token=FAKE_TOKEN)
+    path = client.to_parquet(
+        tmp_path / "de.parquet", "DE_SPLICED", "2020-01-01", "2020-01-02", tz="local"
+    )
+    back = pd.read_parquet(path)
+    assert str(back["time"].dt.tz) == "Europe/Berlin"
+
+
+@pytest.mark.parametrize("tidy", [False, True])
+def test_update_csv_cycle(
+    price_api: list[float],
+    entsoe: EntsoeClient,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    *,
+    tidy: bool,
+) -> None:
+    """First run, idempotent rerun, then a revision plus a new hour."""
+    caplog.set_level(logging.INFO, logger="pyentsoe")
+    path = tmp_path / "pt.csv"
+    args = ("PT", "2020-01-01", "2020-01-02")
+    first = entsoe.update_csv(path, *args, tidy=tidy)
+    assert len(first) == 3
+    assert f"Created {path} with 3 rows" in caplog.text
+
+    before = path.read_bytes()
+    assert entsoe.update_csv(path, *args, tidy=tidy).empty
+    assert path.read_bytes() == before
+    assert "is already up to date" in caplog.text
+
+    price_api[1] = 25.0  # a revision
+    price_api.append(40.0)  # a new hour
+    changed = entsoe.update_csv(path, *args, tidy=tidy)
+    value = "value" if tidy else "price"
+    assert list(changed[value]) == [25.0, 40.0]
+    assert "Upserted 2 new/revised rows" in caplog.text
+    stored = pd.read_csv(path)
+    assert list(stored[value]) == [10.0, 25.0, 30.0, 40.0]
+
+    # History outside a later, shorter pull is kept.
+    del price_api[2:]
+    assert entsoe.update_csv(path, *args, tidy=tidy).empty
+    assert len(pd.read_csv(path)) == 4
+
+
+@pytest.mark.parametrize("blank", [b"", b"\r\n"])
+def test_update_csv_blank_file_is_no_prior(
+    price_api: list[float], entsoe: EntsoeClient, tmp_path: Path, blank: bytes
+) -> None:
+    """A zero-byte or blank stored CSV counts as no existing data."""
+    path = tmp_path / "pt.csv"
+    path.write_bytes(blank)
+    args = ("PT", "2020-01-01", "2020-01-02")
+    assert len(entsoe.new_observations(path, *args)) == 3
+    assert len(entsoe.update_csv(path, *args)) == 3
+    assert list(pd.read_csv(path)["price"]) == [10.0, 20.0, 30.0]
+
+
+def test_new_observations(
+    price_api: list[float], entsoe: EntsoeClient, tmp_path: Path
+) -> None:
+    """Only missing (and optionally revised) rows come back."""
+    args = ("PT", "2020-01-01", "2020-01-02")
+    existing = entsoe._frame(*args)
+    assert entsoe.new_observations(tmp_path / "missing.csv", *args).shape[0] == 3
+    price_api[0] = 11.0
+    price_api.append(40.0)
+    new = entsoe.new_observations(existing, *args)
+    assert list(new["price"]) == [11.0, 40.0]
+    only_new = entsoe.new_observations(existing, *args, include_revisions=False)
+    assert list(only_new["price"]) == [40.0]
+
+
+def test_new_observations_tidy_csv_round_trip(
+    price_api: list[float], entsoe: EntsoeClient, tmp_path: Path
+) -> None:
+    """A tidy CSV (string dates, string area) matches a fresh tidy pull."""
+    path = tmp_path / "tidy.csv"
+    args = ("PT", "2020-01-01", "2020-01-02")
+    entsoe.update_csv(path, *args, tidy=True)
+    assert entsoe.new_observations(path, *args, tidy=True).empty
+    with pytest.raises(ValueError, match="other shape"):
+        entsoe.new_observations(path, *args)
+
+
+def test_update_csv_matches_offsets_in_local_time(
+    price_api: list[float], entsoe: EntsoeClient, tmp_path: Path
+) -> None:
+    """Local-time CSV stamps (with offsets) round-trip to the same keys."""
+    path = tmp_path / "local.csv"
+    args = ("PT", "2020-01-01", "2020-01-02")
+    entsoe.update_csv(path, *args, tz="Europe/Berlin")
+    assert "+01:00" in path.read_text("utf-8")
+    price_api.append(40.0)
+    changed = entsoe.update_csv(path, *args, tz="Europe/Berlin")
+    assert list(changed["price"]) == [40.0]
+    assert len(pd.read_csv(path)) == 4

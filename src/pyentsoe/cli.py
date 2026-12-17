@@ -2,12 +2,15 @@
 Command-line interface for :mod:`pyentsoe`, built with python-fire.
 
 The ``pyentsoe`` console script and ``python -m pyentsoe`` both call
-:func:`main`. The token is read only from the ``ENTSOE_API_TOKEN`` environment
-variable, never from a command-line flag, so it does not land in shell history.
+:func:`cli`, which runs :func:`main`. The token is read only from the
+``ENTSOE_API_TOKEN`` environment variable, never from a command-line flag, so
+it does not land in shell history.
 """
 
 from __future__ import annotations
 
+import io
+import sys
 from pathlib import Path
 
 import pandas as pd
@@ -288,5 +291,33 @@ def main() -> None:
     )
 
 
-if __name__ == "__main__":
+def _utf8_pipes() -> None:
+    """
+    Write UTF-8 to stdout and stderr when they are pipes or files.
+
+    On Windows, Python writes to a pipe or a file in the ANSI code page
+    (cp1252), so non-ASCII text (area names such as Österreich) piped to another program or
+    redirected to a file arrives garbled or fails to encode. An interactive
+    console is left alone: Python already writes Unicode to it. The original
+    streams are changed, as colorama (imported with colorlog) wraps
+    ``sys.stdout`` on Windows and writes through to them.
+    """
+    for stream in (sys.__stdout__, sys.__stderr__):
+        if isinstance(stream, io.TextIOWrapper) and not stream.isatty():
+            stream.reconfigure(encoding="utf-8")
+
+
+def cli() -> None:
+    """
+    Run the ``pyentsoe`` console script (and ``python -m pyentsoe``).
+
+    The console-script wrapper passes the entry point's return value to
+    ``sys.exit``; this returns ``None``, so a successful command exits 0
+    after Fire has printed its output. Piped output is UTF-8.
+    """
+    _utf8_pipes()
     main()
+
+
+if __name__ == "__main__":
+    cli()
