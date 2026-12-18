@@ -22,6 +22,32 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 ### Changed
 
 - Require wrapkit 0.8 (`wrapkit>=0.8,<0.9`).
+- `EntsoeClient` is built on wrapkit's `BaseClient`, which now provides the
+  session handling, the User-Agent, the timeout, the throttle, the retry loop
+  and the token masking; the hand-written retry loop is gone. The backoff
+  (`retry_backoff ** k` seconds, no jitter, a 503's `Retry-After` as the
+  shortest wait), the retry WARNING lines, the silent give-up on a
+  `Retry-After` over 120 s and the error for a negative `max_retries` are kept
+  through wrapkit 0.8's retry hooks. The constructor, `raw`, the data methods,
+  the exceptions and their messages, the documented log lines, the rate limit
+  and the CLI are unchanged. Small differences:
+  - `repr(client)` reads
+    `EntsoeClient(base_url='https://web-api.tp.entsoe.eu/api', api_key=set, timeout=120)`
+    (it said `token=set` or `token=missing`);
+  - the client gains `close()`, `with` support, and `user_agent`, `retries`
+    and `connect_timeout` attributes; `session` is a property, still
+    assignable;
+  - every answer also gets wrapkit's DEBUG line
+    (`HTTP 200 for https://web-api.tp.entsoe.eu/api in 0.12s`) next to the
+    client's own `HTTP 200 in 0.12s, <n> bytes`;
+  - a caller's session that still has requests' default User-Agent
+    (`python-requests/x.y`) now sends the package's instead; a caller's
+    session with a User-Agent of its own keeps it;
+  - with a negative `max_retries` the DEBUG request line is no longer logged
+    before the `EntsoeError`;
+  - a token shorter than eight characters is masked in error messages only as
+    a `securityToken=` value, no longer wherever its characters appear, as in
+    the log records.
 - Require wrapkit 0.7 (`wrapkit>=0.7,<0.8`).
 - Require wrapkit 0.6 (`wrapkit>=0.6,<0.7`).
 - Moved further towards the standard wrapper layout: the console script now

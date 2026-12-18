@@ -32,10 +32,17 @@ if TYPE_CHECKING:
     )
 
 
+# wrapkit's fixtures: fresh throttles and recorded (not slept) sleeps.
+pytest_plugins = ["wrapkit.testing"]
+
+
 @pytest.fixture(autouse=True)
-def no_sleep(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Make retries and throttling instant."""
-    monkeypatch.setattr("time.sleep", lambda _seconds: None)
+def no_sleep(wrapkit_fresh_throttles: None, wrapkit_sleeps: list[float]) -> None:
+    """Make retries and throttling instant, each test with a fresh throttle history.
+
+    wrapkit's retry and throttle sleeps are recorded in ``wrapkit_sleeps``
+    instead of slept; ask for that fixture to assert the waits.
+    """
 
 
 @pytest.fixture(autouse=True)

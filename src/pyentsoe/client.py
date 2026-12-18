@@ -7,22 +7,27 @@ to ``transparency@entsoe.eu``. The token is read from the ``ENTSOE_API_TOKEN``
 environment variable or passed to :class:`EntsoeClient`. It is sent as a query
 parameter, so this module redacts it from every error message and log record
 and never writes it to disk.
-Requests go through a :class:`requests.Session`.
+Requests go through a :class:`requests.Session`, by way of wrapkit's
+:class:`~wrapkit.client.BaseClient`.
 """
 
 from __future__ import annotations
 
+import contextlib
+import dataclasses
 import itertools
+import math
 import os
 import time
 import urllib.parse
-from typing import TYPE_CHECKING, Any, Literal, overload
+from typing import TYPE_CHECKING, Any, Literal, overload, override
 
 import pandas as pd
 import requests
+from wrapkit.client import BaseClient
 from wrapkit.frames import period_end, period_start
-from wrapkit.http import RateLimit, RateLimitError, RetryPolicy, Throttle
-from wrapkit.log import RedactFilter, package_logger
+from wrapkit.http import RateLimit, RateLimitError, RetryPolicy
+from wrapkit.log import package_logger
 
 from pyentsoe._frames import as_polars as as_polars_frame
 from pyentsoe._frames import finish_tidy, new_rows, update_csv_file, write_parquet
@@ -37,13 +42,15 @@ from pyentsoe.exceptions import (
 from pyentsoe.parse import parse_prices, raise_for_acknowledgement
 
 if TYPE_CHECKING:
+    from collections.abc import Generator
     from pathlib import Path
 
     import polars as pl
+    from wrapkit.http import GiveUpEvent, RetryEvent
 
 DEFAULT_BASE_URL = "https://web-api.tp.entsoe.eu/api"
 TOKEN_ENV = "ENTSOE_API_TOKEN"  # ruff: ignore[hardcoded-password-string] - the variable name, not a token
-_RETRY_CODES = (500, 502, 503, 504)
+_RETRY_CODES = frozenset({500, 502, 503, 504})
 _HTTP_BAD_REQUEST = 400
 _HTTP_UNAUTHORIZED = 401
 _HTTP_TOO_MANY = 429
@@ -59,20 +66,69 @@ RATE_LIMIT = RateLimit(
     ),
 )
 
-# Reads a numeric ``Retry-After`` on a 503 and caps how long it is waited out:
-# a longer wait than this ends the retries.
-_RETRY_AFTER = RetryPolicy(retry_after_statuses=frozenset({503}))
+
+@dataclasses.dataclass(frozen=True)
+class _PowerBackoff(RetryPolicy):
+    """
+    The client's retry rules: a backoff of ``base ** k`` seconds, no jitter.
+
+    Retry number ``k + 1`` waits ``base ** k`` seconds (1, 2, 4, ... with the
+    default ``retry_backoff=2.0``), with no cap and no jitter. A numeric
+    ``Retry-After`` on a 503 is the shortest wait: the wait is the larger of
+    the two. One longer than ``max_retry_after`` (120 s) ends the retries.
+    ``RetryPolicy.growth`` cannot express this for a ``base`` below 1, which
+    the constructor accepts, so :meth:`wait` computes the power itself.
+
+    Attributes:
+        base (float): The ``retry_backoff`` the client was given.
+    """
+
+    base: float = 2.0
+
+    @override
+    def wait(
+        self, attempt: int, status: int | None = None, retry_after: str | None = None
+    ) -> float:
+        """
+        Return how long to wait after failed attempt ``attempt``.
+
+        Args:
+            attempt (int): The attempt that just failed, starting at 1.
+            status (int | None): Its HTTP status, or ``None`` for a network
+                error.
+            retry_after (str | None): Its ``Retry-After`` header, if any.
+
+        Returns:
+            float: ``base ** (attempt - 1)``, or the server's ``Retry-After``
+            if that is longer.
+        """
+        floor = self.retry_after(status, retry_after) or 0.0
+        return max(self.base ** (attempt - 1), floor)
+
 
 # Network failures worth another attempt: refused or dropped connections (which
-# include connect timeouts), read timeouts and a body cut off mid-transfer.
+# include connect timeouts and failed certificate checks), read timeouts and a
+# body cut off mid-transfer.
 _RETRYABLE_ERRORS = (
     requests.ConnectionError,
     requests.Timeout,
     requests.exceptions.ChunkedEncodingError,
 )
 
-# Sent by the session the client creates; a caller-supplied session keeps its
-# own headers.
+# HTTP 5xx and the network errors above are retried; HTTP 429 never is, and a
+# numeric ``Retry-After`` is read on a 503 only.
+_RETRY_POLICY = _PowerBackoff(
+    max_retries=3,
+    statuses=_RETRY_CODES,
+    retry_after_statuses=frozenset({503}),
+    jitter=False,
+    max_wait=math.inf,
+    transport_errors=_RETRYABLE_ERRORS,
+    retry_certificate_errors=True,
+)
+
+# Carried by every session the client creates, and sent in place of requests'
+# default on a caller's session; a User-Agent of the caller's own is kept.
 _USER_AGENT = "entsoe-api (+https://github.com/hmorao95/entsoe-api)"
 
 #: Unit of day-ahead prices (document type A44), used in the tidy shape.
@@ -86,15 +142,6 @@ SPLICED_AREA = "DE_SPLICED"
 # them silent until an application (or the CLI, see ``cli._configure_logging``)
 # attaches a handler, e.g. ``logging.getLogger("pyentsoe").setLevel("DEBUG")``.
 _log = package_logger("pyentsoe")
-
-# The token travels in the query string, and urllib3 logs full request URLs at
-# DEBUG. One filter for the process masks any ``securityToken=<value>`` and
-# every registered token on the urllib3 loggers and the package logger.
-_REDACT_FILTER = RedactFilter(["securityToken"]).install("pyentsoe")
-
-#: Register a token for masking (``None`` and tokens shorter than 8 characters
-#: are ignored).
-_register_secret = _REDACT_FILTER.register
 
 
 def _utc(value: str | pd.Timestamp) -> pd.Timestamp:
@@ -171,14 +218,30 @@ def year_chunks(
     return list(itertools.pairwise(edges))
 
 
-class EntsoeClient:
+class EntsoeClient(BaseClient):
     """
     Client for the ENTSO-E Transparency Platform.
 
-    Every request goes through :meth:`raw`, which adds the token and retries
-    transient failures. HTTP goes
-    through a :class:`requests.Session`, created by the client or passed in.
+    Every request goes through :meth:`raw`, which adds the token. The session,
+    User-Agent, timeout, throttle, retries and token masking come from
+    :class:`wrapkit.client.BaseClient`; HTTP goes through a
+    :class:`requests.Session`, created by the client or passed in.
     """
+
+    distribution = "entsoe-api"
+    project_url = "https://github.com/hmorao95/entsoe-api"
+    default_base_url = DEFAULT_BASE_URL
+    default_timeout = 120.0
+    rate_limit = RATE_LIMIT
+    retry_policy = _RETRY_POLICY
+    logger = _log
+    error_class = EntsoeError
+    key_env = TOKEN_ENV
+    key_params = ("securityToken",)
+    # The answers are XML, read as bytes; their encoding is left alone.
+    response_encoding = None
+    # A caller's session keeps its own User-Agent.
+    force_user_agent = False
 
     def __init__(  # ruff: ignore[too-many-arguments] - networking settings are keyword-only knobs
         self,
@@ -221,61 +284,109 @@ class EntsoeClient:
                 API's limit allows (a ``wrapkit.http.RateLimitError``, a
                 ``ValueError``).
         """
-        self._token = token or os.environ.get(TOKEN_ENV)
-        _register_secret(self._token)
-        self.base_url = base_url.rstrip("/")
-        if urllib.parse.urlsplit(self.base_url).scheme not in {"http", "https"}:
+        root = base_url.rstrip("/")
+        if urllib.parse.urlsplit(root).scheme not in {"http", "https"}:
             msg = f"base_url must be an http(s) URL, got {base_url!r}"
             raise ValueError(msg)
-        self.timeout = timeout
-        self.max_retries = max_retries
-        self.retry_backoff = retry_backoff
         if throttle and throttle < RATE_LIMIT.interval:
             msg = (
                 f"throttle={throttle} s is shorter than the API allows: 400 requests "
                 f"a minute per token, one every {RATE_LIMIT.interval:g} s."
             )
             raise RateLimitError(msg)
-        self._limiter = Throttle(
-            1.0 / throttle if throttle else None,
-            _log,
-            limit=RATE_LIMIT,
-            key=urllib.parse.urlsplit(self.base_url).netloc,
+        # Read by _retry_policy, for every request.
+        self.max_retries = max_retries
+        self.retry_backoff = retry_backoff
+        # Seconds the last attempt's send took, for the DEBUG answer line.
+        self._elapsed = 0.0
+        super().__init__(
+            api_key=token,
+            base_url=root,
+            timeout=timeout,
+            session=session,
+            requests_per_second=1.0 / throttle if throttle else None,
         )
-        self.throttle = self._limiter.interval
+        self.throttle = self._throttle.interval
         if session is None:
-            session = requests.Session()
-            # Assign rather than ``setdefault``: a new session already carries
-            # requests' own ``python-requests/x.y`` User-Agent.
-            session.headers["User-Agent"] = _USER_AGENT
-        self.session = session
+            # The session the client creates carries the User-Agent itself,
+            # as before (BaseClient would otherwise add it to each request).
+            self.session.headers["User-Agent"] = self.user_agent
 
-    def __repr__(self) -> str:
+    # -- settings ------------------------------------------------------------
+    @override
+    def _resolve_key(self, api_key: str | None) -> str | None:
         """
-        Describe the client without revealing the token.
+        Return the token: the one given, else ``ENTSOE_API_TOKEN``.
 
-        Returns:
-            str: The base URL and whether a token is set.
-        """
-        state = "set" if self._token else "missing"
-        return f"EntsoeClient(base_url={self.base_url!r}, token={state})"
-
-    # -- low level ---------------------------------------------------------
-    def _redact(self, text: str) -> str:
-        """
-        Replace the token in a message with ``***``.
+        An empty ``token`` also falls back to the environment, and the token
+        is used exactly as given (not stripped).
 
         Args:
-            text (str): A message that may contain the request URL.
+            api_key (str | None): The ``token`` argument.
 
         Returns:
-            str: The message without the token.
+            str | None: The token, or ``None`` when there is none.
         """
-        return text.replace(self._token, "***") if self._token else text
+        return api_key or os.environ.get(TOKEN_ENV) or None
 
+    @override
+    def _user_agent(self) -> str:
+        """
+        Return the package's User-Agent, ``entsoe-api (+<project URL>)``.
+
+        Returns:
+            str: The User-Agent sent unless a caller's session has its own.
+        """
+        return _USER_AGENT
+
+    @override
+    def _throttle_key(self) -> str:
+        """
+        Return the key the throttle shares its request history under.
+
+        Returns:
+            str: The base URL's network location (host and any port), so
+            clients of one API host share one budget.
+        """
+        return urllib.parse.urlsplit(self.base_url).netloc
+
+    @override
+    def _retry_policy(self) -> RetryPolicy:
+        """
+        Return the retry rules for the current ``max_retries`` and ``retry_backoff``.
+
+        Returns:
+            RetryPolicy: HTTP 500, 502, 503 and 504 and network errors are
+            retried up to ``max_retries`` times, retry number ``k + 1``
+            waiting ``retry_backoff ** k`` seconds, or a 503's numeric
+            ``Retry-After`` if that is longer (see :class:`_PowerBackoff`).
+        """
+        return dataclasses.replace(
+            _RETRY_POLICY, max_retries=self.max_retries, base=self.retry_backoff
+        )
+
+    @override
+    def _repr_fields(self) -> dict[str, object]:
+        """
+        Return what ``repr`` shows: the base URL, whether a token is set, the timeout.
+
+        Returns:
+            dict[str, object]: ``base_url``, then ``api_key`` (``set`` or
+            ``unset``, never the token) and ``timeout``.
+        """
+        return {"base_url": self.base_url, **super()._repr_fields()}
+
+    # -- low level -----------------------------------------------------------
     def raw(self, params: dict[str, str]) -> bytes:
         """
         GET the API with ``params`` (token added here) and return the XML bytes.
+
+        Every attempt, retries included, first waits on the client's throttle.
+        HTTP 5xx and network errors are retried (see :meth:`_retry_policy`).
+        HTTP 429 is not retried: it means the token went over 400 requests a
+        minute, and ENTSO-E then bans it for about 10 minutes, longer than any
+        retry would wait. A numeric ``Retry-After`` on a 503 is waited out in
+        full; one longer than 120 s ends the retries.
 
         Args:
             params (dict[str, str]): Query parameters other than the token.
@@ -284,123 +395,186 @@ class EntsoeClient:
             bytes: The response body.
 
         Raises:
-            EntsoeAuthError: If no token is set.
+            EntsoeAuthError: If no token is set, or on HTTP 401.
         """
-        if not self._token:
+        if not self._api_key:
             msg = (
                 f"No ENTSO-E token. Pass token=... or set the {TOKEN_ENV} environment "
                 "variable (ask transparency@entsoe.eu for Restful API access)."
             )
             raise EntsoeAuthError(msg)
-        query = {"securityToken": self._token, **params}
-        # Log the parameters we chose, never the token.
-        _log.debug("GET %s %s", self.base_url, urllib.parse.urlencode(params))
-        return self._fetch(query)
-
-    def _backoff(self, attempt: int, reason: str, retry_after: float = 0.0) -> None:
-        """
-        Sleep before retry number ``attempt + 1``, logging why at WARNING.
-
-        Args:
-            attempt (int): The zero-based attempt that just failed.
-            reason (str): What went wrong, e.g. ``HTTP 503``.
-            retry_after (float): The server's ``Retry-After`` in seconds; the
-                wait is never shorter.
-        """
-        delay = max(self.retry_backoff**attempt, retry_after)
-        _log.warning(
-            "%s; retrying in %.1fs (attempt %d of %d)",
-            reason,
-            delay,
-            attempt + 2,
-            self.max_retries + 1,
+        query = {"securityToken": self._api_key, **params}
+        resp = self._send(
+            "GET", self.base_url, params=query, retry_policy=self._retry_policy()
         )
-        time.sleep(delay)
+        return resp.content
 
-    def _fetch(self, query: dict[str, str]) -> bytes:
+    @override
+    def _announce(
+        self,
+        method: str,
+        label: str,
+        pairs: list[tuple[str, Any]],
+        body: object = None,
+    ) -> None:
         """
-        GET the base URL, retrying HTTP 5xx and network errors.
-
-        Every attempt, retries included, first waits on the client's throttle.
-        HTTP 429 is not retried: it means the token went over 400 requests a
-        minute, and ENTSO-E then bans it for about 10 minutes, longer than any
-        retry would wait. A numeric ``Retry-After`` on a 503 is waited out in
-        full; one longer than 120 s ends the retries.
+        Log a request at DEBUG: the method, the base URL and the parameters we chose.
 
         Args:
-            query (dict[str, str]): The query parameters, token included.
+            method (str): The HTTP method.
+            label (str): The base URL.
+            pairs (list[tuple[str, Any]]): The query parameters; the token is
+                left out of the line.
+            body (object): The request body (none: every request is a GET).
+        """
+        del body
+        shown = [(k, v) for k, v in pairs if k not in self.key_params]
+        self.logger.debug("%s %s %s", method, label, urllib.parse.urlencode(shown))
+
+    @override
+    def _attempt_guard(self) -> contextlib.AbstractContextManager[object]:
+        """
+        Time each attempt's send, for the DEBUG answer line of :meth:`_on_answer`.
 
         Returns:
-            bytes: The response body.
+            contextlib.AbstractContextManager[object]: A context that stores
+            the seconds it was held in ``_elapsed``.
+        """
+        return self._timed()
+
+    @contextlib.contextmanager
+    def _timed(self) -> Generator[None]:
+        """
+        Store the seconds the ``with`` block took in ``_elapsed``.
+
+        Yields:
+            None: Control to the block.
+        """
+        started = time.monotonic()
+        try:
+            yield
+        finally:
+            self._elapsed = time.monotonic() - started
+
+    @override
+    def _on_answer(self, resp: requests.Response, attempt: int) -> None:
+        """
+        Log every answer at DEBUG: its status, timing and, on success, its size.
+
+        Args:
+            resp (requests.Response): The answer.
+            attempt (int): The attempt that got it (not logged).
+        """
+        del attempt
+        status = resp.status_code
+        if status >= _HTTP_BAD_REQUEST:
+            self.logger.debug("HTTP %s in %.2fs", status, self._elapsed)
+        else:
+            self.logger.debug(
+                "HTTP %s in %.2fs, %d bytes", status, self._elapsed, len(resp.content)
+            )
+
+    @override
+    def _on_retry(self, event: RetryEvent) -> None:
+        """
+        Log a retry at WARNING: ``<reason>; retrying in <s>s (attempt <n> of <total>)``.
+
+        Args:
+            event (RetryEvent): The retry; the reason is ``HTTP <status>`` or
+                ``Network error: <error>`` with the token masked.
+        """
+        reason = (
+            f"HTTP {event.status}"
+            if event.error is None
+            else self._mask(f"Network error: {event.error}")
+        )
+        self.logger.warning(
+            "%s; retrying in %.1fs (attempt %d of %d)",
+            reason,
+            event.wait,
+            event.attempt,
+            event.attempts,
+        )
+
+    @override
+    def _on_give_up(self, event: GiveUpEvent) -> None:
+        """
+        Log nothing for a ``Retry-After`` too long to wait out.
+
+        The answer then goes to :meth:`_check`, which raises
+        :class:`EntsoeHTTPError`.
+
+        Args:
+            event (GiveUpEvent): The header and the seconds read from it.
+        """
+        del event
+
+    @override
+    def _no_attempts(self, label: str) -> Exception:
+        """
+        Return the error for a negative ``max_retries``: no request is sent.
+
+        Args:
+            label (str): The request's name (unused).
+
+        Returns:
+            Exception: An :class:`EntsoeError`.
+        """
+        del label
+        msg = "ENTSO-E request failed after retries: None"
+        return EntsoeError(msg)
+
+    @override
+    def _transport_error(self, exc: BaseException, label: str) -> BaseException:
+        """
+        Return the error for a network failure that retries did not fix.
+
+        Args:
+            exc (BaseException): The error ``requests`` raised; its message
+                may quote the URL, token included.
+            label (str): The request's name (unused).
+
+        Returns:
+            BaseException: An :class:`EntsoeError` with the token masked.
+        """
+        del label
+        return EntsoeError(self._mask(f"ENTSO-E request failed: {exc}"))
+
+    @override
+    def _check(self, resp: requests.Response, label: str) -> None:
+        """
+        Raise the package's error for an HTTP error answer.
+
+        Args:
+            resp (requests.Response): The final answer.
+            label (str): The request's name (unused).
 
         Raises:
             EntsoeAuthError: On HTTP 401.
             EntsoeRateLimitError: On HTTP 429 (the token is banned for about
                 10 minutes).
-            EntsoeHTTPError: On an HTTP error that retries did not fix.
-            EntsoeError: On a network error that retries did not fix, or any
-                other failure to send the request; the message has the token
-                removed.
+            EntsoeHTTPError: On any other HTTP error, including a 400 whose
+                body is not an acknowledgement document.
         """
-        last: Exception | str | None = None
-        for attempt in range(self.max_retries + 1):
-            self._limiter.wait()
-            started = time.monotonic()
-            try:
-                response = self.session.get(
-                    self.base_url, params=query, timeout=self.timeout
-                )
-            except _RETRYABLE_ERRORS as exc:
-                if attempt < self.max_retries:
-                    self._backoff(attempt, self._redact(f"Network error: {exc}"))
-                    last = exc
-                    continue
-                msg = self._redact(f"ENTSO-E request failed: {exc}")
-                raise EntsoeError(msg) from None
-            except requests.RequestException as exc:
-                msg = self._redact(f"ENTSO-E request failed: {exc}")
-                raise EntsoeError(msg) from None
-            status = response.status_code
-            payload = response.content
-            if status >= _HTTP_BAD_REQUEST:
-                _log.debug("HTTP %s in %.2fs", status, time.monotonic() - started)
-                if status == _HTTP_UNAUTHORIZED:
-                    msg = "ENTSO-E rejected the token (HTTP 401)."
-                    raise EntsoeAuthError(msg)
-                if status == _HTTP_BAD_REQUEST and payload:
-                    raise_for_acknowledgement(payload)
-                if status == _HTTP_TOO_MANY:
-                    msg = (
-                        "ENTSO-E returned HTTP 429: the token went over the limit of "
-                        "400 requests a minute and is banned for about 10 minutes. "
-                        "Wait before trying again, and check that no other process "
-                        "uses the same token."
-                    )
-                    raise EntsoeRateLimitError(msg)
-                header = response.headers.get("Retry-After")
-                if (
-                    status in _RETRY_CODES
-                    and attempt < self.max_retries
-                    and not _RETRY_AFTER.gives_up(status, header)
-                ):
-                    self._backoff(
-                        attempt,
-                        f"HTTP {status}",
-                        _RETRY_AFTER.retry_after(status, header) or 0.0,
-                    )
-                    last = f"HTTP {status}"
-                    continue
-                msg = f"ENTSO-E returned HTTP {status}"
-                raise EntsoeHTTPError(msg)
-            _log.debug(
-                "HTTP %s in %.2fs, %d bytes",
-                status,
-                time.monotonic() - started,
-                len(payload),
+        del label
+        status = resp.status_code
+        if status < _HTTP_BAD_REQUEST:
+            return
+        if status == _HTTP_UNAUTHORIZED:
+            msg = "ENTSO-E rejected the token (HTTP 401)."
+            raise EntsoeAuthError(msg)
+        if status == _HTTP_BAD_REQUEST and resp.content:
+            raise_for_acknowledgement(resp.content)
+        if status == _HTTP_TOO_MANY:
+            msg = (
+                "ENTSO-E returned HTTP 429: the token went over the limit of "
+                "400 requests a minute and is banned for about 10 minutes. "
+                "Wait before trying again, and check that no other process "
+                "uses the same token."
             )
-            return payload
-        msg = self._redact(f"ENTSO-E request failed after retries: {last}")
-        raise EntsoeError(msg)
+            raise EntsoeRateLimitError(msg)
+        msg = f"ENTSO-E returned HTTP {status}"
+        raise EntsoeHTTPError(msg)
 
     # -- day-ahead prices --------------------------------------------------
     def _prices(

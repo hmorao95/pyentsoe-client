@@ -16,7 +16,8 @@ It follows the conventions of [`eia-api`](https://github.com/hmorao95/eia-api).
 Layout:
 
 - `src/pyentsoe/`: the package.
-  - `client.py`: `EntsoeClient` (requests, retries, day-ahead prices).
+  - `client.py`: `EntsoeClient`, built on wrapkit's `BaseClient` (requests,
+    retries, day-ahead prices).
   - `parse.py`: XML parsing (`parse_prices`, acknowledgements, resolutions).
   - `areas.py`: bidding-zone names and EIC codes (`AREAS`, `lookup`).
   - `_frames.py`: private helpers for the tidy/polars outputs, Parquet and
@@ -36,9 +37,10 @@ Layout:
 
 Shared plumbing comes from [`wrapkit`](https://github.com/hmorao95/wrapkit),
 required from PyPI as `wrapkit>=0.8,<0.9` in `pyproject.toml`: the package
-logger and token redaction, CLI logging and the `main()` runner, the tidy shape,
-polars conversion, file writing and the end-of-period rule. Fix shared bugs
-there, release a new version, then raise the pin here.
+logger and token redaction, the client base class (`BaseClient`: session,
+User-Agent, timeout, throttle, retries), CLI logging and the `main()` runner,
+the tidy shape, polars conversion, file writing and the end-of-period rule. Fix
+shared bugs there, release a new version, then raise the pin here.
 
 ## Setup
 
@@ -104,23 +106,35 @@ versions in `uv.lock` if it moved them past those.
   banned. fire is imported lazily inside `main()` on purpose.
 - **Exceptions**: assign the message to a `msg` variable, then `raise` (ruff
   `EM`). Library errors derive from `EntsoeError`.
-- **HTTP**: every request goes through `EntsoeClient.raw` and `_fetch`
-  (`requests`, via the client's `session`: one it creates with the package
-  User-Agent, or a caller's `session=` used as passed), which handle the token,
-  throttling, retries and the API's acknowledgement errors. The retry
-  loop is the wrapper's own (it logs the WARNING lines); do not mount a urllib3
-  `Retry` on the session. XML is parsed only through `pyentsoe.parse.parse_xml`.
+- **HTTP**: `EntsoeClient` subclasses `wrapkit.client.BaseClient`, which
+  provides the session (one the client creates, or a caller's `session=`,
+  whose own User-Agent is kept), the package User-Agent, the timeout, the
+  throttle, the retries and the token masking. Every request goes through
+  `EntsoeClient.raw`, which adds the token and calls `_send`. The API's own
+  behaviour is declared through BaseClient's documented hooks, never by
+  overriding its private methods: `_retry_policy` (`retry_backoff ** k`
+  seconds, no jitter, a 503's `Retry-After` as the shortest wait, rebuilt for
+  every request from `max_retries` and `retry_backoff`), `_on_retry` (the
+  WARNING line `<reason>; retrying in <s>s (attempt <n> of <total>)`),
+  `_on_give_up` (silent), `_no_attempts` (a negative `max_retries` sends
+  nothing), `_check` (401, 400 acknowledgements, 429 and other errors),
+  `_transport_error` (an `EntsoeError`), `_announce`, `_on_answer` and
+  `_attempt_guard` (the DEBUG request and answer lines), `_resolve_key`,
+  `_user_agent`, `_throttle_key` and `_repr_fields`. The constructor also puts
+  the User-Agent on a session it creates, as before. Do not mount a urllib3
+  `Retry` on the session. XML is parsed only through
+  `pyentsoe.parse.parse_xml`.
 - **Date ranges**: `start`/`end` are inclusive periods. A date or timestamp
   `end` is the exclusive upper instant; a year, quarter or month `end` covers
   that whole period (`_end_utc`), so `--start 2023 --end 2023` is all of 2023.
 - **Secrets**: the token comes only from the `ENTSOE_API_TOKEN` environment
   variable or the `EntsoeClient` constructor. It travels as the
-  `securityToken` query parameter, so it
-  is never logged, written to a file or accepted as a CLI flag, every error message passes through `_redact`, and log records
-  pass through `_REDACT_FILTER` (a `wrapkit.log.RedactFilter`: the
-  `securityToken` pattern plus registered tokens), which sits on `pyentsoe`,
-  `urllib3.connectionpool` and `urllib3.util.retry` (urllib3 logs full request
-  URLs at DEBUG). Keep it that way, and test it.
+  `securityToken` query parameter (`key_params`), so it is never logged,
+  written to a file or accepted as a CLI flag. BaseClient registers it with
+  its `wrapkit.log.RedactFilter` (the `securityToken` pattern plus registered
+  tokens), which sits on `pyentsoe` and urllib3's loggers (urllib3 logs full
+  request URLs at DEBUG); error messages the client builds pass through
+  `_mask`. Keep it that way, and test it.
 - **Line length**: formatter targets 88; `E501` allows up to 150.
 
 ## No cache
@@ -137,7 +151,10 @@ versions in `uv.lock` if it moved them past those.
   URL fails. Serve answers with the `fake_api` fixture or the helpers in
   `tests/fakes.py` (`serve`, `failing`); build XML with `document`,
   `time_series` and `period`.
-  `time.sleep` is stubbed.
+  `conftest.py` turns on `wrapkit.testing`'s `wrapkit_fresh_throttles` and
+  `wrapkit_sleeps` for every test: each test starts with a fresh throttle
+  history, and the retry and throttle sleeps are recorded instead of slept
+  (ask for `wrapkit_sleeps` to assert them).
 - CLI tests drive fire directly: `fire.Fire(cli._Cli, command=[...])`, or
   use the `cli_facade` fixture.
 - Add tests for every new behavior; keep coverage healthy.
