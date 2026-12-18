@@ -660,7 +660,12 @@ def test_close_leaves_a_caller_session_open() -> None:
 
 @pytest.mark.parametrize(
     ("retry_backoff", "waits"),
-    [(2.0, [1.0, 2.0, 4.0]), (3.0, [1.0, 3.0, 9.0]), (0.5, [1.0, 0.5, 0.25])],
+    [
+        (2.0, [1.0, 2.0, 4.0]),
+        (3.0, [1.0, 3.0, 9.0]),
+        (0.5, [1.0, 0.5, 0.25]),
+        (10.0, [1.0, 10.0, 100.0]),
+    ],
 )
 def test_backoff_is_a_power_of_retry_backoff(
     api: responses.RequestsMock,
@@ -668,7 +673,7 @@ def test_backoff_is_a_power_of_retry_backoff(
     retry_backoff: float,
     waits: list[float],
 ) -> None:
-    """Retry number ``k + 1`` waits ``retry_backoff ** k`` seconds, without jitter."""
+    """Retry number ``k + 1`` waits ``retry_backoff ** k`` seconds, no jitter or cap."""
     failing(api, (503, b""), (502, b""), requests.ConnectionError("reset"))
     EntsoeClient(
         FAKE_TOKEN, max_retries=3, retry_backoff=retry_backoff
@@ -711,6 +716,35 @@ def test_retry_settings_changed_later_apply(
     assert wrapkit_sleeps == [1.0, 3.0]
 
 
+@pytest.mark.parametrize("retry_backoff", [0.0, -2.0, float("nan")])
+def test_backoff_must_be_positive(
+    api: responses.RequestsMock, retry_backoff: float
+) -> None:
+    """A ``retry_backoff`` that is not positive is refused, then or later."""
+    with pytest.raises(ValueError, match=r"^retry_backoff must be positive, got "):
+        EntsoeClient(FAKE_TOKEN, retry_backoff=retry_backoff)
+    client = EntsoeClient(FAKE_TOKEN)
+    client.retry_backoff = retry_backoff
+    with pytest.raises(ValueError, match=r"^retry_backoff must be positive, got "):
+        client.day_ahead_prices("FR", "2020-01-01", "2020-01-02")
+    assert not api.calls
+
+
+def test_long_retry_after_on_the_last_attempt_is_not_logged(
+    api: responses.RequestsMock, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A ``Retry-After`` above 120 s with no retry left logs no WARNING either."""
+    answer_503(api, "600")
+    with (
+        caplog.at_level(logging.WARNING, logger="pyentsoe"),
+        pytest.raises(EntsoeHTTPError, match=r"^ENTSO-E returned HTTP 503$"),
+    ):
+        EntsoeClient(FAKE_TOKEN, max_retries=0).day_ahead_prices(
+            "FR", "2020-01-01", "2020-01-02"
+        )
+    assert not caplog.records
+
+
 def test_long_retry_after_is_not_logged(
     api: responses.RequestsMock, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -747,13 +781,19 @@ def test_negative_retries_send_nothing(api: responses.RequestsMock) -> None:
 def test_answer_lines_give_status_timing_and_size(
     api: responses.RequestsMock, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """Every answer is logged at DEBUG; a success also gives its size in bytes."""
+    """Every answer is logged once at DEBUG; a success also gives its size in bytes."""
     failing(api, (503, b""))
     with caplog.at_level(logging.DEBUG, logger="pyentsoe"):
         EntsoeClient(FAKE_TOKEN).day_ahead_prices("FR", "2020-01-01", "2020-01-02")
     size = len(day_document(pd.Timestamp("2020-01-01", tz="UTC")))
-    assert re.search(r"HTTP 503 in \d+\.\d\ds$", caplog.text, re.MULTILINE)
-    assert re.search(rf"HTTP 200 in \d+\.\d\ds, {size} bytes", caplog.text)
+    answers = [
+        r.getMessage()
+        for r in caplog.records
+        if r.levelno == logging.DEBUG and r.getMessage().startswith("HTTP ")
+    ]
+    assert len(answers) == 2
+    assert re.fullmatch(r"HTTP 503 in \d+\.\d\ds", answers[0])
+    assert re.fullmatch(rf"HTTP 200 in \d+\.\d\ds, {size} bytes", answers[1])
 
 
 def test_hosts_with_different_ports_have_their_own_budget() -> None:

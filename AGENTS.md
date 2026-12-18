@@ -36,7 +36,7 @@ Layout:
 - `outputs/`: default destination for CLI extracts (gitignored).
 
 Shared plumbing comes from [`wrapkit`](https://github.com/hmorao95/wrapkit),
-required from PyPI as `wrapkit>=0.8,<0.9` in `pyproject.toml`: the package
+required from PyPI as `wrapkit>=0.9,<0.10` in `pyproject.toml`: the package
 logger and token redaction, the client base class (`BaseClient`: session,
 User-Agent, timeout, throttle, retries), CLI logging and the `main()` runner,
 the tidy shape, polars conversion, file writing and the end-of-period rule. Fix
@@ -112,18 +112,20 @@ versions in `uv.lock` if it moved them past those.
   throttle, the retries and the token masking. Every request goes through
   `EntsoeClient.raw`, which adds the token and calls `_send`. The API's own
   behaviour is declared through BaseClient's documented hooks, never by
-  overriding its private methods: `_retry_policy` (`retry_backoff ** k`
-  seconds, no jitter, a 503's `Retry-After` as the shortest wait, rebuilt for
-  every request from `max_retries` and `retry_backoff`), `_on_retry` (the
-  WARNING line `<reason>; retrying in <s>s (attempt <n> of <total>)`),
-  `_on_give_up` (silent), `_no_attempts` (a negative `max_retries` sends
-  nothing), `_check` (401, 400 acknowledgements, 429 and other errors),
-  `_transport_error` (an `EntsoeError`), `_announce`, `_on_answer` and
-  `_attempt_guard` (the DEBUG request and answer lines), `_resolve_key`,
-  `_user_agent`, `_throttle_key` and `_repr_fields`. The constructor also puts
-  the User-Agent on a session it creates, as before. Do not mount a urllib3
-  `Retry` on the session. XML is parsed only through
-  `pyentsoe.parse.parse_xml`.
+  overriding its private methods: `_retry_policy` (a plain `RetryPolicy`
+  whose `growth` is `retry_backoff`: `retry_backoff ** k` seconds, no jitter,
+  no cap, a 503's `Retry-After` as the shortest wait; a `retry_backoff` that
+  is not positive raises `ValueError`), `_on_retry` (the WARNING line
+  `<reason>; retrying in <s>s (attempt <n> of <total>)`), `_on_give_up`
+  (silent), `_no_attempts` (a negative `max_retries` sends nothing), `_check`
+  (401, 400 acknowledgements, 429 and other errors), `_transport_error` (an
+  `EntsoeError`), `_announce` and `_describe_answer` (the DEBUG request and
+  answer lines), `_resolve_key`, `_user_agent`, `_throttle_key` and
+  `_repr_fields`; and its settings: `live_retry_policy` (the rules are
+  rebuilt for every request, so a changed `max_retries` or `retry_backoff`
+  applies) and `session_user_agent` (a session the client creates carries the
+  User-Agent in its headers). Do not mount a urllib3 `Retry` on the session.
+  XML is parsed only through `pyentsoe.parse.parse_xml`.
 - **Date ranges**: `start`/`end` are inclusive periods. A date or timestamp
   `end` is the exclusive upper instant; a year, quarter or month `end` covers
   that whole period (`_end_utc`), so `--start 2023 --end 2023` is all of 2023.

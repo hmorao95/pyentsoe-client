@@ -13,12 +13,10 @@ Requests go through a :class:`requests.Session`, by way of wrapkit's
 
 from __future__ import annotations
 
-import contextlib
 import dataclasses
 import itertools
 import math
 import os
-import time
 import urllib.parse
 from typing import TYPE_CHECKING, Any, Literal, overload, override
 
@@ -42,7 +40,6 @@ from pyentsoe.exceptions import (
 from pyentsoe.parse import parse_prices, raise_for_acknowledgement
 
 if TYPE_CHECKING:
-    from collections.abc import Generator
     from pathlib import Path
 
     import polars as pl
@@ -67,45 +64,6 @@ RATE_LIMIT = RateLimit(
 )
 
 
-@dataclasses.dataclass(frozen=True)
-class _PowerBackoff(RetryPolicy):
-    """
-    The client's retry rules: a backoff of ``base ** k`` seconds, no jitter.
-
-    Retry number ``k + 1`` waits ``base ** k`` seconds (1, 2, 4, ... with the
-    default ``retry_backoff=2.0``), with no cap and no jitter. A numeric
-    ``Retry-After`` on a 503 is the shortest wait: the wait is the larger of
-    the two. One longer than ``max_retry_after`` (120 s) ends the retries.
-    ``RetryPolicy.growth`` cannot express this for a ``base`` below 1, which
-    the constructor accepts, so :meth:`wait` computes the power itself.
-
-    Attributes:
-        base (float): The ``retry_backoff`` the client was given.
-    """
-
-    base: float = 2.0
-
-    @override
-    def wait(
-        self, attempt: int, status: int | None = None, retry_after: str | None = None
-    ) -> float:
-        """
-        Return how long to wait after failed attempt ``attempt``.
-
-        Args:
-            attempt (int): The attempt that just failed, starting at 1.
-            status (int | None): Its HTTP status, or ``None`` for a network
-                error.
-            retry_after (str | None): Its ``Retry-After`` header, if any.
-
-        Returns:
-            float: ``base ** (attempt - 1)``, or the server's ``Retry-After``
-            if that is longer.
-        """
-        floor = self.retry_after(status, retry_after) or 0.0
-        return max(self.base ** (attempt - 1), floor)
-
-
 # Network failures worth another attempt: refused or dropped connections (which
 # include connect timeouts and failed certificate checks), read timeouts and a
 # body cut off mid-transfer.
@@ -116,13 +74,20 @@ _RETRYABLE_ERRORS = (
 )
 
 # HTTP 5xx and the network errors above are retried; HTTP 429 never is, and a
-# numeric ``Retry-After`` is read on a 503 only.
-_RETRY_POLICY = _PowerBackoff(
+# numeric ``Retry-After`` is read on a 503 only. Retry number ``k + 1`` waits
+# ``growth ** k`` seconds (``growth`` is the client's ``retry_backoff``: 1, 2,
+# 4, ... by default; below 1 the waits shrink), with no cap and no jitter. A
+# 503's ``Retry-After`` is the shortest wait; one longer than
+# ``max_retry_after`` (120 s) ends the retries.
+_RETRY_POLICY = RetryPolicy(
     max_retries=3,
     statuses=_RETRY_CODES,
     retry_after_statuses=frozenset({503}),
+    backoff=1.0,
+    growth=2.0,
     jitter=False,
     max_wait=math.inf,
+    retry_after_floor=True,
     transport_errors=_RETRYABLE_ERRORS,
     retry_certificate_errors=True,
 )
@@ -240,8 +205,12 @@ class EntsoeClient(BaseClient):
     key_params = ("securityToken",)
     # The answers are XML, read as bytes; their encoding is left alone.
     response_encoding = None
-    # A caller's session keeps its own User-Agent.
+    # A caller's session keeps its own User-Agent; the session the client
+    # creates carries it in its headers.
     force_user_agent = False
+    session_user_agent = True
+    # max_retries and retry_backoff can be changed after construction.
+    live_retry_policy = True
 
     def __init__(  # ruff: ignore[too-many-arguments] - networking settings are keyword-only knobs
         self,
@@ -279,7 +248,8 @@ class EntsoeClient(BaseClient):
                 that sends the package's User-Agent.
 
         Raises:
-            ValueError: If ``base_url`` is not an ``http`` or ``https`` URL.
+            ValueError: If ``base_url`` is not an ``http`` or ``https`` URL,
+                or ``retry_backoff`` is not a positive number.
             RateLimitError: If ``throttle`` is shorter than the 0.15 s the
                 API's limit allows (a ``wrapkit.http.RateLimitError``, a
                 ``ValueError``).
@@ -294,11 +264,9 @@ class EntsoeClient(BaseClient):
                 f"a minute per token, one every {RATE_LIMIT.interval:g} s."
             )
             raise RateLimitError(msg)
-        # Read by _retry_policy, for every request.
+        # Read by _retry_policy, for every request (live_retry_policy).
         self.max_retries = max_retries
         self.retry_backoff = retry_backoff
-        # Seconds the last attempt's send took, for the DEBUG answer line.
-        self._elapsed = 0.0
         super().__init__(
             api_key=token,
             base_url=root,
@@ -307,10 +275,6 @@ class EntsoeClient(BaseClient):
             requests_per_second=1.0 / throttle if throttle else None,
         )
         self.throttle = self._throttle.interval
-        if session is None:
-            # The session the client creates carries the User-Agent itself,
-            # as before (BaseClient would otherwise add it to each request).
-            self.session.headers["User-Agent"] = self.user_agent
 
     # -- settings ------------------------------------------------------------
     @override
@@ -359,10 +323,16 @@ class EntsoeClient(BaseClient):
             RetryPolicy: HTTP 500, 502, 503 and 504 and network errors are
             retried up to ``max_retries`` times, retry number ``k + 1``
             waiting ``retry_backoff ** k`` seconds, or a 503's numeric
-            ``Retry-After`` if that is longer (see :class:`_PowerBackoff`).
+            ``Retry-After`` if that is longer.
+
+        Raises:
+            ValueError: If ``retry_backoff`` is not a positive number.
         """
+        if not self.retry_backoff > 0:
+            msg = f"retry_backoff must be positive, got {self.retry_backoff!r}"
+            raise ValueError(msg)
         return dataclasses.replace(
-            _RETRY_POLICY, max_retries=self.max_retries, base=self.retry_backoff
+            _RETRY_POLICY, max_retries=self.max_retries, growth=self.retry_backoff
         )
 
     @override
@@ -404,9 +374,7 @@ class EntsoeClient(BaseClient):
             )
             raise EntsoeAuthError(msg)
         query = {"securityToken": self._api_key, **params}
-        resp = self._send(
-            "GET", self.base_url, params=query, retry_policy=self._retry_policy()
-        )
+        resp = self._send("GET", self.base_url, params=query)
         return resp.content
 
     @override
@@ -432,47 +400,25 @@ class EntsoeClient(BaseClient):
         self.logger.debug("%s %s %s", method, label, urllib.parse.urlencode(shown))
 
     @override
-    def _attempt_guard(self) -> contextlib.AbstractContextManager[object]:
+    def _describe_answer(
+        self, resp: requests.Response, label: str, seconds: float
+    ) -> str:
         """
-        Time each attempt's send, for the DEBUG answer line of :meth:`_on_answer`.
-
-        Returns:
-            contextlib.AbstractContextManager[object]: A context that stores
-            the seconds it was held in ``_elapsed``.
-        """
-        return self._timed()
-
-    @contextlib.contextmanager
-    def _timed(self) -> Generator[None]:
-        """
-        Store the seconds the ``with`` block took in ``_elapsed``.
-
-        Yields:
-            None: Control to the block.
-        """
-        started = time.monotonic()
-        try:
-            yield
-        finally:
-            self._elapsed = time.monotonic() - started
-
-    @override
-    def _on_answer(self, resp: requests.Response, attempt: int) -> None:
-        """
-        Log every answer at DEBUG: its status, timing and, on success, its size.
+        Return the DEBUG answer line: its status, timing and, on success, its size.
 
         Args:
             resp (requests.Response): The answer.
-            attempt (int): The attempt that got it (not logged).
+            label (str): The request's name (not logged).
+            seconds (float): Seconds the attempt took.
+
+        Returns:
+            str: ``HTTP <status> in <s>s``, then ``, <n> bytes`` on success.
         """
-        del attempt
+        del label
         status = resp.status_code
         if status >= _HTTP_BAD_REQUEST:
-            self.logger.debug("HTTP %s in %.2fs", status, self._elapsed)
-        else:
-            self.logger.debug(
-                "HTTP %s in %.2fs, %d bytes", status, self._elapsed, len(resp.content)
-            )
+            return f"HTTP {status} in {seconds:.2f}s"
+        return f"HTTP {status} in {seconds:.2f}s, {len(resp.content)} bytes"
 
     @override
     def _on_retry(self, event: RetryEvent) -> None:
