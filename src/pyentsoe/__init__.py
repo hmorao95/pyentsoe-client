@@ -1,5 +1,5 @@
 """
-Public package interface for :mod:`pyentsoe`.
+This module is the public package interface for :mod:`pyentsoe`.
 
 This package is a small client for the ENTSO-E Transparency Platform REST API.
 The implementation lives in :mod:`pyentsoe.client`, :mod:`pyentsoe.parse`,
@@ -19,20 +19,20 @@ Exports:
     main: Entry point for the python-fire command-line interface.
 """
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-from pyentsoe.areas import AREAS, Area, lookup
-from pyentsoe.cli import main
-from pyentsoe.client import RATE_LIMIT, EntsoeClient
+from pyentsoe.areas import AREAS, Area, lookup  # For re-exporting the zones and lookup
+from pyentsoe.cli import main  # For re-exporting the CLI entry point
+from pyentsoe.client import RATE_LIMIT, EntsoeClient  # For the client and rate limit
 from pyentsoe.exceptions import (
-    EntsoeAuthError,
-    EntsoeError,
-    EntsoeHTTPError,
-    EntsoeRateLimitError,
-    NoMatchingDataError,
-    RateLimitError,
+    EntsoeAuthError,  # For re-exporting the token error
+    EntsoeError,  # For re-exporting the base error
+    EntsoeHTTPError,  # For re-exporting the HTTP error
+    EntsoeRateLimitError,  # For re-exporting the HTTP 429 error
+    NoMatchingDataError,  # For re-exporting the no-data error
+    RateLimitError,  # For re-exporting the too-fast throttle error
 )
-from pyentsoe.parse import parse_prices
+from pyentsoe.parse import parse_prices  # For re-exporting the price parser
 
 __all__ = [
     "AREAS",

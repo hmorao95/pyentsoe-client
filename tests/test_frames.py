@@ -1,24 +1,24 @@
-"""Tests for :mod:`pyentsoe._frames`: tidy output, polars, Parquet and incremental updates."""
+"""This module tests :mod:`pyentsoe._frames`: tidy output, polars, Parquet and incremental updates."""
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-import logging
-import sys
-from typing import TYPE_CHECKING
+import logging  # For the captured log level
+import sys  # For hiding polars from imports
+from typing import TYPE_CHECKING  # For imports needed only by the type checker
 
-import pandas as pd
-import pytest
+import pandas as pd  # For the expected types and values
+import pytest  # For fixtures, skips and parametrisation
 
 from fakes import (
-    FAKE_TOKEN,
+    FAKE_TOKEN,  # For the dummy token
 )
 from pyentsoe import (
-    EntsoeClient,
+    EntsoeClient,  # For the client under test
 )
-from pyentsoe._frames import finish_tidy  # ruff: ignore[import-private-name] - tests exercise the helper directly
+from pyentsoe._frames import finish_tidy  # For the tidy helper  # ruff: ignore[import-private-name] - tests exercise the helper directly
 
 if TYPE_CHECKING:
-    from pathlib import Path
+    from pathlib import Path  # For the temporary file paths
 
 # -- tidy, polars, parquet and incremental updates ------------------------
 
@@ -26,7 +26,7 @@ if TYPE_CHECKING:
 def test_default_output_is_unchanged(
     price_api: list[float], entsoe: EntsoeClient
 ) -> None:
-    """Without the switches the method still returns the price series."""
+    """This function checks that without the switches the method still returns the price series."""
     prices = entsoe.day_ahead_prices("PT", "2020-01-01", "2020-01-02")
     assert isinstance(prices, pd.Series)
     assert prices.name == "price"
@@ -36,7 +36,7 @@ def test_default_output_is_unchanged(
 def test_tidy_columns_dtypes_and_utc_dates(
     price_api: list[float], entsoe: EntsoeClient
 ) -> None:
-    """tidy=True gives date (UTC, naive), area, value, unit; tz is ignored."""
+    """This function checks that tidy=True gives date (UTC, naive), area, value and unit, and tz is ignored."""
     frame = entsoe.day_ahead_prices(
         "PT", "2020-01-01", "2020-01-02", tz="local", tidy=True
     )
@@ -52,7 +52,7 @@ def test_tidy_columns_dtypes_and_utc_dates(
 
 
 def test_tidy_coerces_non_numeric_and_sorts() -> None:
-    """Non-numeric values become NaN; rows sort by the dimensions, then date."""
+    """This function checks that non-numeric values become NaN and rows sort by the dimensions, then date."""
     frame = pd.DataFrame(
         {
             "date": ["2020-01-02", "2020-01-01", "2020-01-01"],
@@ -71,7 +71,7 @@ def test_tidy_coerces_non_numeric_and_sorts() -> None:
 def test_spliced_tidy_reports_one_area(
     fake_api: list[dict[str, str]], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The spliced German series is a single ``DE_LU`` area in the tidy shape."""
+    """This function checks that the spliced German series is a single ``DE_LU`` area in the tidy shape."""
     monkeypatch.setenv("ENTSOE_API_TOKEN", FAKE_TOKEN)
     frame = EntsoeClient().day_ahead_prices_spliced(
         "2018-09-30", "2018-10-02", tidy=True
@@ -81,7 +81,7 @@ def test_spliced_tidy_reports_one_area(
 
 
 def test_as_polars(price_api: list[float], entsoe: EntsoeClient) -> None:
-    """as_polars returns polars frames in both shapes."""
+    """This function checks that as_polars returns polars frames in both shapes."""
     pl = pytest.importorskip("polars")
     default = entsoe.day_ahead_prices("PT", "2020-01-01", "2020-01-02", as_polars=True)
     assert isinstance(default, pl.DataFrame)
@@ -95,7 +95,7 @@ def test_as_polars(price_api: list[float], entsoe: EntsoeClient) -> None:
 def test_as_polars_without_polars(
     price_api: list[float], entsoe: EntsoeClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A missing polars install raises an ImportError naming the extra."""
+    """This function checks that a missing polars install raises an ImportError naming the extra."""
     monkeypatch.setitem(sys.modules, "polars", None)
     with pytest.raises(ImportError, match=r'pip install "entsoe-api\[polars\]"'):
         entsoe.day_ahead_prices("PT", "2020-01-01", "2020-01-02", as_polars=True)
@@ -105,7 +105,7 @@ def test_as_polars_without_polars(
 def test_to_parquet_round_trip(
     price_api: list[float], entsoe: EntsoeClient, tmp_path: Path, *, tidy: bool
 ) -> None:
-    """The Parquet file reads back equal to the fetched frame."""
+    """This function checks that the Parquet file reads back equal to the fetched frame."""
     path = entsoe.to_parquet(
         tmp_path / "p.parquet", "PT", "2020-01-01", "2020-01-02", tidy=tidy
     )
@@ -114,7 +114,7 @@ def test_to_parquet_round_trip(
 
 
 def test_to_parquet_spliced(fake_api: list[dict[str, str]], tmp_path: Path) -> None:
-    """``DE_SPLICED`` selects the spliced German series, honouring ``tz``."""
+    """This function checks that ``DE_SPLICED`` selects the spliced German series, honouring ``tz``."""
     client = EntsoeClient(token=FAKE_TOKEN)
     path = client.to_parquet(
         tmp_path / "de.parquet", "DE_SPLICED", "2020-01-01", "2020-01-02", tz="local"
@@ -132,7 +132,7 @@ def test_update_csv_cycle(
     *,
     tidy: bool,
 ) -> None:
-    """First run, idempotent rerun, then a revision plus a new hour."""
+    """This function checks that a first run, an idempotent rerun, then a revision plus a new hour update the CSV."""
     caplog.set_level(logging.INFO, logger="pyentsoe")
     path = tmp_path / "pt.csv"
     args = ("PT", "2020-01-01", "2020-01-02")
@@ -164,7 +164,7 @@ def test_update_csv_cycle(
 def test_update_csv_blank_file_is_no_prior(
     price_api: list[float], entsoe: EntsoeClient, tmp_path: Path, blank: bytes
 ) -> None:
-    """A zero-byte or blank stored CSV counts as no existing data."""
+    """This function checks that a zero-byte or blank stored CSV counts as no existing data."""
     path = tmp_path / "pt.csv"
     path.write_bytes(blank)
     args = ("PT", "2020-01-01", "2020-01-02")
@@ -176,7 +176,7 @@ def test_update_csv_blank_file_is_no_prior(
 def test_new_observations(
     price_api: list[float], entsoe: EntsoeClient, tmp_path: Path
 ) -> None:
-    """Only missing (and optionally revised) rows come back."""
+    """This function checks that only missing (and optionally revised) rows come back."""
     args = ("PT", "2020-01-01", "2020-01-02")
     existing = entsoe._frame(*args)
     assert entsoe.new_observations(tmp_path / "missing.csv", *args).shape[0] == 3
@@ -191,7 +191,7 @@ def test_new_observations(
 def test_new_observations_tidy_csv_round_trip(
     price_api: list[float], entsoe: EntsoeClient, tmp_path: Path
 ) -> None:
-    """A tidy CSV (string dates, string area) matches a fresh tidy pull."""
+    """This function checks that a tidy CSV (string dates, string area) matches a fresh tidy pull."""
     path = tmp_path / "tidy.csv"
     args = ("PT", "2020-01-01", "2020-01-02")
     entsoe.update_csv(path, *args, tidy=True)
@@ -203,7 +203,7 @@ def test_new_observations_tidy_csv_round_trip(
 def test_update_csv_matches_offsets_in_local_time(
     price_api: list[float], entsoe: EntsoeClient, tmp_path: Path
 ) -> None:
-    """Local-time CSV stamps (with offsets) round-trip to the same keys."""
+    """This function checks that local-time CSV stamps (with offsets) round-trip to the same keys."""
     path = tmp_path / "local.csv"
     args = ("PT", "2020-01-01", "2020-01-02")
     entsoe.update_csv(path, *args, tz="Europe/Berlin")

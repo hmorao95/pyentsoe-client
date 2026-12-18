@@ -1,5 +1,5 @@
 """
-Download one month of Portuguese and Spanish day-ahead prices and print the spread.
+This module downloads one month of Portuguese and Spanish day-ahead prices and prints the spread.
 
 Set the token first, then run the script::
 
@@ -7,16 +7,16 @@ Set the token first, then run the script::
     uv run python examples/quickstart.py
 """
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-from pyentsoe import EntsoeClient
+from pyentsoe import EntsoeClient  # For the ENTSO-E client
 
 #: Absolute spread, in EUR/MWh, above which two zones count as decoupled.
 SPREAD_TOLERANCE = 0.01
 
 
 def main() -> None:
-    """Fetch March 2024 prices for Portugal and Spain and summarise their spread."""
+    """This function fetches March 2024 prices for Portugal and Spain and summarises their spread."""
     client = EntsoeClient()
     pt = client.day_ahead_prices("PT", "2024-03-01", "2024-04-01").resample("1h").mean()
     es = client.day_ahead_prices("ES", "2024-03-01", "2024-04-01").resample("1h").mean()

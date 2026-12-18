@@ -1,30 +1,30 @@
-"""Tests for ``python -m pyentsoe``."""
+"""This module tests ``python -m pyentsoe``."""
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-import os
-import runpy
-import subprocess  # ruff: ignore[suspicious-subprocess-import] - runs python -m pyentsoe --help
-import sys
-from typing import TYPE_CHECKING
+import os  # For the subprocess environment
+import runpy  # For running the package as __main__
+import subprocess  # For running python -m pyentsoe  # ruff: ignore[suspicious-subprocess-import] - runs python -m pyentsoe --help
+import sys  # For the module cache and the interpreter path
+from typing import TYPE_CHECKING  # For imports needed only by the type checker
 
-import fire
+import fire  # For stubbing out Fire
 
-from fakes import ROOT
-from pyentsoe import __main__ as entry
-from pyentsoe import cli
+from fakes import ROOT  # For the src path
+from pyentsoe import __main__ as entry  # For the __main__ module
+from pyentsoe import cli  # For the CLI module
 
 if TYPE_CHECKING:
-    import pytest
+    import pytest  # For the MonkeyPatch type
 
 
 def test_main_module_runs_cli() -> None:
-    """``python -m pyentsoe`` runs the console-script entry point."""
+    """This function checks that ``python -m pyentsoe`` runs the console-script entry point."""
     assert vars(entry)["cli"] is cli.cli
 
 
 def test_module_entry_point(monkeypatch: pytest.MonkeyPatch) -> None:
-    """``python -m pyentsoe`` runs the CLI."""
+    """This function checks that ``python -m pyentsoe`` runs the CLI."""
     seen: list[object] = []
     # Imported above; runpy warns when it re-runs a module already loaded.
     monkeypatch.delitem(sys.modules, "pyentsoe.__main__")
@@ -35,7 +35,7 @@ def test_module_entry_point(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_python_dash_m_help() -> None:
-    """``python -m pyentsoe --help`` shows the help and exits 0."""
+    """This function checks that ``python -m pyentsoe --help`` shows the help and exits 0."""
     result = subprocess.run(
         [sys.executable, "-m", "pyentsoe", "--help"],
         capture_output=True,

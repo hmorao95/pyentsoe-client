@@ -1,8 +1,8 @@
-"""Sphinx configuration for the entsoe-api documentation site."""
+"""This module configures Sphinx for the entsoe-api documentation site."""
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-from importlib import metadata
+from importlib import metadata  # For reading the installed package version
 
 project = "entsoe-api"
 author = "Hugo Morão"

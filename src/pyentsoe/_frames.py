@@ -1,5 +1,5 @@
 """
-Private helpers for the opt-in outputs and the incremental CSV updates.
+This module provides private helpers for the opt-in outputs and the incremental CSV updates.
 
 The client's data methods call :func:`finish_tidy` and :func:`as_polars` at the
 end, and :meth:`~pyentsoe.EntsoeClient.update_csv` and
@@ -12,21 +12,21 @@ timezone-aware, so stored and fresh rows are compared in UTC, which keeps rows
 written in local time (with changing UTC offsets) matching.
 """
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-from pathlib import Path
-from typing import TYPE_CHECKING
+from pathlib import Path  # For the Parquet and CSV paths
+from typing import TYPE_CHECKING  # For imports needed only by the type checker
 
-import pandas as pd
-from wrapkit.frames import as_polars as _as_polars
-from wrapkit.frames import tidy_frame
-from wrapkit.io import write_frame
-from wrapkit.log import package_logger
+import pandas as pd  # For the frames read, compared and written
+from wrapkit.frames import as_polars as _as_polars  # For the polars conversion
+from wrapkit.frames import tidy_frame  # For the shared tidy layout
+from wrapkit.io import write_frame  # For writing the Parquet file
+from wrapkit.log import package_logger  # For the package's logger
 
 if TYPE_CHECKING:
-    from collections.abc import Hashable
+    from collections.abc import Hashable  # For the key-column dtype map's type
 
-    import polars as pl
+    import polars as pl  # For the polars return type
 
 _log = package_logger("pyentsoe")
 
@@ -48,7 +48,7 @@ finish_tidy = tidy_frame
 
 def as_polars(frame: pd.DataFrame) -> pl.DataFrame:
     """
-    Convert a pandas DataFrame to polars, importing polars lazily.
+    This function converts a pandas DataFrame to polars, importing polars lazily.
 
     Args:
         frame (pd.DataFrame): The frame to convert.
@@ -62,7 +62,7 @@ def as_polars(frame: pd.DataFrame) -> pl.DataFrame:
 
 def write_parquet(frame: pd.DataFrame, path: str | Path) -> Path:
     """
-    Write a frame to Parquet without its index and log the row count.
+    This function writes a frame to Parquet without its index and logs the row count.
 
     Args:
         frame (pd.DataFrame): The rows to write.
@@ -79,7 +79,7 @@ def write_parquet(frame: pd.DataFrame, path: str | Path) -> Path:
 # -- incremental updates ----------------------------------------------------
 def key_columns(frame: pd.DataFrame) -> list[str]:
     """
-    Return the columns that identify a row: all but the value and unit columns.
+    This function returns the columns that identify a row: all but the value and unit columns.
 
     In the default shape that is the timestamp column; in the tidy shape it is
     ``date`` plus the dimension columns (``date`` is the only time column there,
@@ -96,7 +96,7 @@ def key_columns(frame: pd.DataFrame) -> list[str]:
 
 def _value_columns(frame: pd.DataFrame) -> list[str]:
     """
-    Return the value columns present in ``frame``.
+    This function returns the value columns present in ``frame``.
 
     Args:
         frame (pd.DataFrame): A fetched frame.
@@ -109,7 +109,7 @@ def _value_columns(frame: pd.DataFrame) -> list[str]:
 
 def _key_text(column: pd.Series, reference: pd.Series) -> pd.Series:
     """
-    Render one key column as comparable text.
+    This function renders one key column as comparable text.
 
     A CSV round trip turns timestamps into strings (with their UTC offset) and
     codes into numbers or text, so both sides are normalised the same way:
@@ -133,7 +133,7 @@ def _key_text(column: pd.Series, reference: pd.Series) -> pd.Series:
 
 def _align(frame: pd.DataFrame, fresh: pd.DataFrame, keys: list[str]) -> pd.DataFrame:
     """
-    Cast ``frame``'s key columns to the types of ``fresh`` for concatenation.
+    This function casts ``frame``'s key columns to the types of ``fresh`` for concatenation.
 
     Timestamp keys are parsed into ``fresh``'s dtype (same time zone); other
     keys become strings, so stored and fresh rows collide on the same key.
@@ -163,7 +163,7 @@ def read_existing(
     existing: pd.DataFrame | str | Path, fresh: pd.DataFrame
 ) -> pd.DataFrame:
     """
-    Load a prior extract as a DataFrame.
+    This function loads a prior extract as a DataFrame.
 
     A path is read as CSV with its key columns as strings (so codes such as
     ``0042`` or an id column with gaps keep their exact text); a missing file is
@@ -201,7 +201,7 @@ def select_new(
     include_revisions: bool = True,
 ) -> pd.DataFrame:
     """
-    Return the rows of ``fresh`` that are new (or revised) versus ``existing``.
+    This function returns the rows of ``fresh`` that are new (or revised) versus ``existing``.
 
     A fresh row is new when its key is absent from ``existing``. With
     ``include_revisions``, a row whose key exists but whose value differs is
@@ -258,7 +258,7 @@ def new_rows(
     include_revisions: bool = True,
 ) -> pd.DataFrame:
     """
-    Return the rows of ``fresh`` missing from (or revised against) ``existing``.
+    This function returns the rows of ``fresh`` missing from (or revised against) ``existing``.
 
     Args:
         existing (pd.DataFrame | str | Path): The prior extract or a CSV path.
@@ -276,7 +276,7 @@ def new_rows(
 
 def update_csv_file(path: str | Path, fresh: pd.DataFrame) -> pd.DataFrame:
     """
-    Upsert ``fresh`` into the CSV at ``path`` and return the changed rows.
+    This function upserts ``fresh`` into the CSV at ``path`` and returns the changed rows.
 
     The first run writes ``fresh`` whole. Later runs keep stored rows absent
     from ``fresh``, overwrite revised values, append new keys, sort and rewrite

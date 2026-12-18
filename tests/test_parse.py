@@ -1,28 +1,28 @@
-"""Tests for :mod:`pyentsoe.parse`; no network."""
+"""This module tests :mod:`pyentsoe.parse` without the network."""
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-import pandas as pd
-import pytest
+import pandas as pd  # For the expected timestamps and steps
+import pytest  # For raises checks and parametrisation
 
 from fakes import (
-    ACK_999,
-    ACK_OTHER,
-    document,
-    period,
-    time_series,
+    ACK_999,  # For the no-data acknowledgement
+    ACK_OTHER,  # For an error acknowledgement
+    document,  # For wrapping time series in a document
+    period,  # For building periods
+    time_series,  # For building time series
 )
 from pyentsoe import (
-    EntsoeError,
-    NoMatchingDataError,
-    parse_prices,
+    EntsoeError,  # For the parse errors expected
+    NoMatchingDataError,  # For the no-data error
+    parse_prices,  # For the parser under test
 )
-from pyentsoe.parse import resolution_to_offset
+from pyentsoe.parse import resolution_to_offset  # For the resolution parser under test
 
 
 # -- parsing ---------------------------------------------------------------
 def test_hourly_prices_parse_to_utc_series() -> None:
-    """Hourly points become a UTC-indexed series."""
+    """This function checks that hourly points become a UTC-indexed series."""
     xml = document(
         time_series(
             period(
@@ -40,7 +40,7 @@ def test_hourly_prices_parse_to_utc_series() -> None:
 
 
 def test_a03_curve_fills_omitted_points_forward() -> None:
-    """Positions 2 and 3 are omitted because they repeat position 1."""
+    """This function checks that positions 2 and 3, omitted because they repeat position 1, are filled forward."""
     xml = document(
         time_series(
             period(
@@ -52,7 +52,7 @@ def test_a03_curve_fills_omitted_points_forward() -> None:
 
 
 def test_quarter_hour_resolution() -> None:
-    """15-minute periods are parsed on a 15-minute grid."""
+    """This function checks that 15-minute periods are parsed on a 15-minute grid."""
     xml = document(
         time_series(
             period(
@@ -69,7 +69,7 @@ def test_quarter_hour_resolution() -> None:
 
 
 def test_only_first_classification_sequence_is_kept() -> None:
-    """Sequence 2 is dropped when sequence 1 covers the same hours."""
+    """This function checks that sequence 2 is dropped when sequence 1 covers the same hours."""
     first = time_series(
         period("2024-01-01T00:00Z", "2024-01-01T02:00Z", "PT60M", [(1, 5), (2, 6)]),
         sequence=1,
@@ -87,7 +87,7 @@ def test_only_first_classification_sequence_is_kept() -> None:
 def test_mixed_resolutions_take_each_point_from_the_finest_series(
     order: tuple[int, int],
 ) -> None:
-    """A quarter-hour series keeps its own ``:00`` prices next to an hourly one."""
+    """This function checks that a quarter-hour series keeps its own ``:00`` prices next to an hourly one."""
     quarter = time_series(
         period(
             "2025-10-01T00:00Z",
@@ -112,7 +112,7 @@ def test_mixed_resolutions_take_each_point_from_the_finest_series(
 
 
 def test_incomplete_points_are_skipped() -> None:
-    """A point without a price is ignored and filled forward."""
+    """This function checks that a point without a price is ignored and filled forward."""
     xml = document(
         time_series(
             period("2024-01-01T00:00Z", "2024-01-01T02:00Z", "PT60M", [(1, 5)]).replace(
@@ -124,33 +124,33 @@ def test_incomplete_points_are_skipped() -> None:
 
 
 def test_period_without_interval_is_an_error() -> None:
-    """A period with no time interval cannot be placed on a grid."""
+    """This function checks that a period with no time interval cannot be placed on a grid."""
     xml = document(time_series("<Period><resolution>PT60M</resolution></Period>"))
     with pytest.raises(EntsoeError, match="time interval"):
         parse_prices(xml)
 
 
 def test_document_without_points_means_no_data() -> None:
-    """A document with no time series raises NoMatchingDataError."""
+    """This function checks that a document with no time series raises NoMatchingDataError."""
     with pytest.raises(NoMatchingDataError):
         parse_prices(document())
 
 
 def test_acknowledgement_999_means_no_data() -> None:
-    """Reason code 999 is the API's "no matching data"."""
+    """This function checks that reason code 999 is the API's "no matching data"."""
     with pytest.raises(NoMatchingDataError):
         parse_prices(ACK_999)
 
 
 def test_other_acknowledgement_is_an_error() -> None:
-    """Any other reason code is reported with its text."""
+    """This function checks that any other reason code is reported with its text."""
     with pytest.raises(EntsoeError, match="Bad domain") as info:
         parse_prices(ACK_OTHER)
     assert not isinstance(info.value, NoMatchingDataError)
 
 
 def test_resolution_parser() -> None:
-    """Minutes and hours parse; days do not."""
+    """This function checks that minutes and hours parse and days do not."""
     assert resolution_to_offset("PT60M") == pd.Timedelta(hours=1)
     assert resolution_to_offset("PT1H") == pd.Timedelta(hours=1)
     with pytest.raises(EntsoeError):

@@ -1,5 +1,5 @@
 """
-Canned ENTSO-E answers for the offline tests.
+This module provides canned ENTSO-E answers for the offline tests.
 
 The XML documents are synthetic: built here in the layout of the Transparency
 Platform's publication and acknowledgement documents, with made-up prices.
@@ -8,21 +8,21 @@ mock in ``conftest.py``, so every code path down to the session runs for real
 and no test ever calls the API.
 """
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-import urllib.parse
-from pathlib import Path
-from typing import TYPE_CHECKING, Any
+import urllib.parse  # For reading a request's query
+from pathlib import Path  # For the repository root
+from typing import TYPE_CHECKING, Any  # For type-only imports and loose keyword types
 
-import pandas as pd
-import responses
+import pandas as pd  # For the document's period bounds
+import responses  # For registering the fake API's answers
 
-from pyentsoe import client as client_module
+from pyentsoe import client as client_module  # For the API's base URL
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable  # For the handler type
 
-    import requests
+    import requests  # For the prepared request type
 
 
 #: A canned answer: an HTTP status and body, or an exception to raise.
@@ -36,7 +36,7 @@ ROOT = Path(__file__).resolve().parents[1]
 def period(
     start: str, end: str, resolution: str, points: list[tuple[int, float]]
 ) -> str:
-    """Build a ``<Period>`` element with the given points."""
+    """This function builds a ``<Period>`` element with the given points."""
     body = "".join(
         f"<Point><position>{p}</position><price.amount>{v}</price.amount></Point>"
         for p, v in points
@@ -48,13 +48,13 @@ def period(
 
 
 def document(*series: str) -> bytes:
-    """Wrap time series in a publication market document."""
+    """This function wraps time series in a publication market document."""
     inner = "".join(series)
     return f'<Publication_MarketDocument xmlns="{NS}">{inner}</Publication_MarketDocument>'.encode()
 
 
 def time_series(*periods: str, sequence: int | None = None) -> str:
-    """Build a ``<TimeSeries>``, optionally with a classification sequence."""
+    """This function builds a ``<TimeSeries>``, optionally with a classification sequence."""
     seq = (
         ""
         if sequence is None
@@ -76,7 +76,7 @@ ACK_OTHER = (
 
 
 def day_document(start: pd.Timestamp) -> bytes:
-    """Two hourly prices starting at ``start``, both equal to its year."""
+    """This function builds a document of two hourly prices starting at ``start``, both equal to its year."""
     end = start + pd.Timedelta(hours=2)
     return document(
         time_series(
@@ -91,12 +91,12 @@ def day_document(start: pd.Timestamp) -> bytes:
 
 
 def query_of(request: requests.PreparedRequest) -> dict[str, str]:
-    """Return a request's query parameters as a dict."""
+    """This function returns a request's query parameters as a dict."""
     return dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(str(request.url)).query))
 
 
 def request_kwargs(call: responses.Call) -> dict[str, Any]:
-    """Return the keyword arguments ``requests`` passed to the adapter."""
+    """This function returns the keyword arguments ``requests`` passed to the adapter."""
     kwargs: dict[str, Any] = vars(call.request)["req_kwargs"]
     return kwargs
 
@@ -104,7 +104,7 @@ def request_kwargs(call: responses.Call) -> dict[str, Any]:
 def serve(
     api: responses.RequestsMock, handler: Callable[[dict[str, str]], Outcome]
 ) -> None:
-    """Answer every GET of the API with ``handler(query)``, re-registering."""
+    """This function answers every GET of the API with ``handler(query)``, re-registering."""
 
     def callback(
         request: requests.PreparedRequest,
@@ -120,7 +120,7 @@ def serve(
 
 
 def failing(api: responses.RequestsMock, *outcomes: Outcome) -> None:
-    """Answer with ``outcomes`` in turn (statuses or exceptions), then succeed."""
+    """This function answers with ``outcomes`` in turn (statuses or exceptions), then succeeds."""
     queue = list(outcomes)
 
     def handler(_query: dict[str, str]) -> Outcome:

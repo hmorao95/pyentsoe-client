@@ -1,5 +1,5 @@
 """
-A small client for the ENTSO-E Transparency Platform REST API.
+This module provides a small client for the ENTSO-E Transparency Platform REST API.
 
 The API (``https://web-api.tp.entsoe.eu/api``) needs a free personal token.
 Register on the Transparency Platform, then ask for "Restful API access" by email
@@ -11,39 +11,61 @@ Requests go through a :class:`requests.Session`, by way of wrapkit's
 :class:`~wrapkit.client.BaseClient`.
 """
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-import dataclasses
-import itertools
-import math
-import os
-import urllib.parse
-from typing import TYPE_CHECKING, Any, Literal, overload, override
-
-import pandas as pd
-import requests
-from wrapkit.client import BaseClient
-from wrapkit.frames import period_end, period_start
-from wrapkit.http import RateLimit, RateLimitError, RetryPolicy
-from wrapkit.log import package_logger
-
-from pyentsoe._frames import as_polars as as_polars_frame
-from pyentsoe._frames import finish_tidy, new_rows, update_csv_file, write_parquet
-from pyentsoe.areas import AREAS, DE_LU_SPLIT, lookup
-from pyentsoe.exceptions import (
-    EntsoeAuthError,
-    EntsoeError,
-    EntsoeHTTPError,
-    EntsoeRateLimitError,
-    NoMatchingDataError,
+import dataclasses  # For copying the retry policy with new values
+import itertools  # For pairing the yearly chunk edges
+import math  # For an unbounded maximum wait
+import os  # For the token in the environment
+import urllib.parse  # For checking and splitting the base URL
+from typing import (
+    TYPE_CHECKING,  # For imports needed only by the type checker
+    Any,  # For loose parameter and keyword types
+    Literal,  # For the tidy and as_polars overload flags
+    overload,  # For the signatures per output shape
+    override,  # For marking the BaseClient hooks
 )
-from pyentsoe.parse import parse_prices, raise_for_acknowledgement
+
+import pandas as pd  # For timestamps and the price series
+import requests  # For the session and transport errors
+from wrapkit.client import BaseClient  # For the shared HTTP client base
+from wrapkit.frames import period_end, period_start  # For period labels as bounds
+from wrapkit.http import (
+    RateLimit,  # For the published request limit
+    RateLimitError,  # For refusing a throttle faster than the limit
+    RetryPolicy,  # For the retry rules
+)
+from wrapkit.log import package_logger  # For the package's logger
+
+from pyentsoe._frames import as_polars as as_polars_frame  # For the polars conversion
+from pyentsoe._frames import (
+    finish_tidy,  # For the tidy layout
+    new_rows,  # For the rows missing from an extract
+    update_csv_file,  # For upserting into the CSV
+    write_parquet,  # For writing the Parquet file
+)
+from pyentsoe.areas import (
+    AREAS,  # For telling zone names from EIC codes
+    DE_LU_SPLIT,  # For the date of the German zone split
+    lookup,  # For resolving a zone name or code
+)
+from pyentsoe.exceptions import (
+    EntsoeAuthError,  # For a missing or rejected token
+    EntsoeError,  # For the package's base error
+    EntsoeHTTPError,  # For HTTP errors retries did not fix
+    EntsoeRateLimitError,  # For HTTP 429 answers
+    NoMatchingDataError,  # For chunks with no data
+)
+from pyentsoe.parse import (
+    parse_prices,  # For parsing each chunk's XML
+    raise_for_acknowledgement,  # For the error in an HTTP error body
+)
 
 if TYPE_CHECKING:
-    from pathlib import Path
+    from pathlib import Path  # For the output paths in annotations
 
-    import polars as pl
-    from wrapkit.http import GiveUpEvent, RetryEvent
+    import polars as pl  # For the polars return types
+    from wrapkit.http import GiveUpEvent, RetryEvent  # For the retry hooks' event types
 
 DEFAULT_BASE_URL = "https://web-api.tp.entsoe.eu/api"
 TOKEN_ENV = "ENTSOE_API_TOKEN"  # ruff: ignore[hardcoded-password-string] - the variable name, not a token
@@ -111,7 +133,7 @@ _log = package_logger("pyentsoe")
 
 def _utc(value: str | pd.Timestamp) -> pd.Timestamp:
     """
-    Return a timestamp in UTC; naive input is read as UTC.
+    This function returns a timestamp in UTC; naive input is read as UTC.
 
     Text at year, quarter or month precision (``"2024"``, ``"2024-Q2"``,
     ``"2024-06"`` or ``"202406"``) is the first instant of that period, the
@@ -130,7 +152,7 @@ def _utc(value: str | pd.Timestamp) -> pd.Timestamp:
 
 def _end_utc(value: str | pd.Timestamp) -> pd.Timestamp:
     """
-    Return the exclusive UTC upper bound for an ``end`` argument.
+    This function returns the exclusive UTC upper bound for an ``end`` argument.
 
     Start and end are inclusive periods: an end given at year, quarter or
     month precision (``"2023"``, ``"2023-Q2"`` or ``"2023Q2"``, ``"2023-06"``)
@@ -149,7 +171,7 @@ def _end_utc(value: str | pd.Timestamp) -> pd.Timestamp:
 
 def _api_time(stamp: pd.Timestamp) -> str:
     """
-    Format a timestamp the way the API's ``periodStart``/``periodEnd`` expect.
+    This function formats a timestamp the way the API's ``periodStart``/``periodEnd`` expect.
 
     Args:
         stamp (pd.Timestamp): A UTC timestamp.
@@ -164,7 +186,7 @@ def year_chunks(
     start: pd.Timestamp, end: pd.Timestamp
 ) -> list[tuple[pd.Timestamp, pd.Timestamp]]:
     """
-    Split [start, end) at UTC new years; the API serves at most one year per call.
+    This function splits [start, end) at UTC new years; the API serves at most one year per call.
 
     Args:
         start (pd.Timestamp): Start of the range (UTC, inclusive).
@@ -185,7 +207,7 @@ def year_chunks(
 
 class EntsoeClient(BaseClient):
     """
-    Client for the ENTSO-E Transparency Platform.
+    This class is the client for the ENTSO-E Transparency Platform.
 
     Every request goes through :meth:`raw`, which adds the token. The session,
     User-Agent, timeout, throttle, retries and token masking come from
@@ -224,7 +246,7 @@ class EntsoeClient(BaseClient):
         session: requests.Session | None = None,
     ) -> None:
         """
-        Create a client.
+        This method creates a client.
 
         Args:
             token (str | None): The API token. If omitted, ``ENTSOE_API_TOKEN`` is
@@ -280,7 +302,7 @@ class EntsoeClient(BaseClient):
     @override
     def _resolve_key(self, api_key: str | None) -> str | None:
         """
-        Return the token: the one given, else ``ENTSOE_API_TOKEN``.
+        This method returns the token: the one given, else ``ENTSOE_API_TOKEN``.
 
         An empty ``token`` also falls back to the environment, and the token
         is used exactly as given (not stripped).
@@ -296,7 +318,7 @@ class EntsoeClient(BaseClient):
     @override
     def _user_agent(self) -> str:
         """
-        Return the package's User-Agent, ``entsoe-api (+<project URL>)``.
+        This method returns the package's User-Agent, ``entsoe-api (+<project URL>)``.
 
         Returns:
             str: The User-Agent sent unless a caller's session has its own.
@@ -306,7 +328,7 @@ class EntsoeClient(BaseClient):
     @override
     def _throttle_key(self) -> str:
         """
-        Return the key the throttle shares its request history under.
+        This method returns the key the throttle shares its request history under.
 
         Returns:
             str: The base URL's network location (host and any port), so
@@ -317,7 +339,7 @@ class EntsoeClient(BaseClient):
     @override
     def _retry_policy(self) -> RetryPolicy:
         """
-        Return the retry rules for the current ``max_retries`` and ``retry_backoff``.
+        This method returns the retry rules for the current ``max_retries`` and ``retry_backoff``.
 
         Returns:
             RetryPolicy: HTTP 500, 502, 503 and 504 and network errors are
@@ -338,7 +360,7 @@ class EntsoeClient(BaseClient):
     @override
     def _repr_fields(self) -> dict[str, object]:
         """
-        Return what ``repr`` shows: the base URL, whether a token is set, the timeout.
+        This method returns what ``repr`` shows: the base URL, whether a token is set, the timeout.
 
         Returns:
             dict[str, object]: ``base_url``, then ``api_key`` (``set`` or
@@ -349,7 +371,7 @@ class EntsoeClient(BaseClient):
     # -- low level -----------------------------------------------------------
     def raw(self, params: dict[str, str]) -> bytes:
         """
-        GET the API with ``params`` (token added here) and return the XML bytes.
+        This method sends a GET to the API with ``params`` (token added here) and returns the XML bytes.
 
         Every attempt, retries included, first waits on the client's throttle.
         HTTP 5xx and network errors are retried (see :meth:`_retry_policy`).
@@ -386,7 +408,7 @@ class EntsoeClient(BaseClient):
         body: object = None,
     ) -> None:
         """
-        Log a request at DEBUG: the method, the base URL and the parameters we chose.
+        This method logs a request at DEBUG: the method, the base URL and the parameters we chose.
 
         Args:
             method (str): The HTTP method.
@@ -404,7 +426,7 @@ class EntsoeClient(BaseClient):
         self, resp: requests.Response, label: str, seconds: float
     ) -> str:
         """
-        Return the DEBUG answer line: its status, timing and, on success, its size.
+        This method returns the DEBUG answer line: its status, timing and, on success, its size.
 
         Args:
             resp (requests.Response): The answer.
@@ -423,7 +445,7 @@ class EntsoeClient(BaseClient):
     @override
     def _on_retry(self, event: RetryEvent) -> None:
         """
-        Log a retry at WARNING: ``<reason>; retrying in <s>s (attempt <n> of <total>)``.
+        This method logs a retry at WARNING: ``<reason>; retrying in <s>s (attempt <n> of <total>)``.
 
         Args:
             event (RetryEvent): The retry; the reason is ``HTTP <status>`` or
@@ -445,7 +467,7 @@ class EntsoeClient(BaseClient):
     @override
     def _on_give_up(self, event: GiveUpEvent) -> None:
         """
-        Log nothing for a ``Retry-After`` too long to wait out.
+        This method logs nothing for a ``Retry-After`` too long to wait out.
 
         The answer then goes to :meth:`_check`, which raises
         :class:`EntsoeHTTPError`.
@@ -458,7 +480,7 @@ class EntsoeClient(BaseClient):
     @override
     def _no_attempts(self, label: str) -> Exception:
         """
-        Return the error for a negative ``max_retries``: no request is sent.
+        This method returns the error for a negative ``max_retries``: no request is sent.
 
         Args:
             label (str): The request's name (unused).
@@ -473,7 +495,7 @@ class EntsoeClient(BaseClient):
     @override
     def _transport_error(self, exc: BaseException, label: str) -> BaseException:
         """
-        Return the error for a network failure that retries did not fix.
+        This method returns the error for a network failure that retries did not fix.
 
         Args:
             exc (BaseException): The error ``requests`` raised; its message
@@ -489,7 +511,7 @@ class EntsoeClient(BaseClient):
     @override
     def _check(self, resp: requests.Response, label: str) -> None:
         """
-        Raise the package's error for an HTTP error answer.
+        This method raises the package's error for an HTTP error answer.
 
         Args:
             resp (requests.Response): The final answer.
@@ -532,7 +554,7 @@ class EntsoeClient(BaseClient):
         tz: str | None = None,
     ) -> pd.Series:
         """
-        Return day-ahead prices (EUR/MWh) for one bidding zone over [start, end).
+        This method returns day-ahead prices (EUR/MWh) for one bidding zone over [start, end).
 
         Long ranges are split into yearly calls. Resolution follows the market:
         hourly until the 2025 switch to 15-minute products, 15-minute after.
@@ -614,7 +636,7 @@ class EntsoeClient(BaseClient):
         self, start: str | pd.Timestamp, end: str | pd.Timestamp
     ) -> pd.Series:
         """
-        Return German day-ahead prices across the 2018 zone split.
+        This method returns German day-ahead prices across the 2018 zone split.
 
         Uses DE-AT-LU before 2018-10-01 and DE-LU after, so a 2015 to 2025 panel
         has one German series. The ``source`` attribute records the split date.
@@ -706,7 +728,7 @@ class EntsoeClient(BaseClient):
         as_polars: bool = False,
     ) -> pd.Series | pd.DataFrame | pl.DataFrame:
         """
-        Return day-ahead prices (EUR/MWh) for one bidding zone over [start, end).
+        This method returns day-ahead prices (EUR/MWh) for one bidding zone over [start, end).
 
         Long ranges are split into yearly calls. Resolution follows the market:
         hourly until the 2025 switch to 15-minute products, 15-minute after.
@@ -792,7 +814,7 @@ class EntsoeClient(BaseClient):
         as_polars: bool = False,
     ) -> pd.Series | pd.DataFrame | pl.DataFrame:
         """
-        Return German day-ahead prices across the 2018 zone split.
+        This method returns German day-ahead prices across the 2018 zone split.
 
         Uses DE-AT-LU before 2018-10-01 and DE-LU after, so a 2015 to 2025 panel
         has one German series. The ``source`` attribute records the split date.
@@ -826,7 +848,7 @@ class EntsoeClient(BaseClient):
         tidy: bool = False,
     ) -> pd.DataFrame:
         """
-        Fetch prices as a pandas DataFrame, in the default or the tidy shape.
+        This method fetches prices as a pandas DataFrame, in the default or the tidy shape.
 
         Args:
             area (str): A zone name or EIC code; ``"DE_SPLICED"`` selects
@@ -857,7 +879,7 @@ class EntsoeClient(BaseClient):
         **kwargs: Any,
     ) -> Path:
         """
-        Fetch day-ahead prices and write them to a Parquet file in one step.
+        This method fetches day-ahead prices and writes them to a Parquet file in one step.
 
         The default shape is written as ``time`` (tz-aware) and ``price``
         columns; ``tidy=True`` writes the tidy columns.
@@ -887,7 +909,7 @@ class EntsoeClient(BaseClient):
         **kwargs: Any,
     ) -> pd.DataFrame:
         """
-        Fetch only the prices missing from an already-extracted set.
+        This method fetches only the prices missing from an already-extracted set.
 
         ``existing`` is a DataFrame or a CSV path in the same shape as the fetch
         (``time``/``price`` by default, the tidy columns with ``tidy=True``).
@@ -921,7 +943,7 @@ class EntsoeClient(BaseClient):
         **kwargs: Any,
     ) -> pd.DataFrame:
         """
-        Incrementally update a CSV of day-ahead prices.
+        This method updates a CSV of day-ahead prices incrementally.
 
         The first run writes the full extract. Later runs read the file, fetch
         the range again, upsert on the row key (timestamp, plus ``area`` in the
@@ -946,7 +968,7 @@ class EntsoeClient(BaseClient):
 
 def _series_frame(prices: pd.Series) -> pd.DataFrame:
     """
-    Turn a price series into a ``time``/``price`` DataFrame.
+    This function turns a price series into a ``time``/``price`` DataFrame.
 
     Args:
         prices (pd.Series): Prices with a ``time`` index.
@@ -959,7 +981,7 @@ def _series_frame(prices: pd.Series) -> pd.DataFrame:
 
 def _to_tidy(prices: pd.Series) -> pd.DataFrame:
     """
-    Reshape a price series into the tidy long format.
+    This function reshapes a price series into the tidy long format.
 
     Args:
         prices (pd.Series): Prices with a tz-aware ``time`` index and the zone
@@ -985,7 +1007,7 @@ def _shape(
     prices: pd.Series, *, tidy: bool, as_polars: bool
 ) -> pd.Series | pd.DataFrame | pl.DataFrame:
     """
-    Apply the opt-in ``tidy`` and ``as_polars`` switches to a price series.
+    This function applies the opt-in ``tidy`` and ``as_polars`` switches to a price series.
 
     Args:
         prices (pd.Series): The fetched prices.

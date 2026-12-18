@@ -1,15 +1,15 @@
-"""Tests for :mod:`pyentsoe.exceptions`."""
+"""This module tests :mod:`pyentsoe.exceptions`."""
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-from wrapkit import http
+from wrapkit import http  # For wrapkit's RateLimitError
 
-import pyentsoe
-from pyentsoe import exceptions
+import pyentsoe  # For the package's re-exports
+from pyentsoe import exceptions  # For the exception classes under test
 
 
 def test_hierarchy() -> None:
-    """The exception classes keep their bases and their re-exports."""
+    """This function checks that the exception classes keep their bases and their re-exports."""
     assert issubclass(exceptions.EntsoeError, Exception)
     for name in ("EntsoeAuthError", "EntsoeHTTPError", "NoMatchingDataError"):
         assert issubclass(getattr(exceptions, name), exceptions.EntsoeError)

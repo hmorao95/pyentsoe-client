@@ -1,5 +1,5 @@
 """
-Command-line interface for :mod:`pyentsoe`, built with python-fire.
+This module provides the command-line interface for :mod:`pyentsoe`, built with python-fire.
 
 The ``pyentsoe`` console script and ``python -m pyentsoe`` both call
 :func:`cli`, which runs :func:`main`. The token is read only from the
@@ -7,19 +7,24 @@ The ``pyentsoe`` console script and ``python -m pyentsoe`` both call
 it does not land in shell history.
 """
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-import io
-import sys
-from pathlib import Path
+import io  # For spotting text streams to reconfigure
+import sys  # For the standard streams
+from pathlib import Path  # For the output and log file paths
 
-import pandas as pd
-from wrapkit.cli import resolve_out, run
-from wrapkit.log import LOG_LEVELS, PlainFormatter, configure_logging, package_logger
+import pandas as pd  # For the price series and frames shown
+from wrapkit.cli import resolve_out, run  # For bare output names and running the CLI
+from wrapkit.log import (
+    LOG_LEVELS,  # For the accepted log level names
+    PlainFormatter,  # For the colourless log file formatter
+    configure_logging,  # For attaching the console and file handlers
+    package_logger,  # For the package's logger
+)
 
-from pyentsoe.areas import AREAS
-from pyentsoe.client import EntsoeClient
-from pyentsoe.exceptions import EntsoeError
+from pyentsoe.areas import AREAS  # For listing the known zones
+from pyentsoe.client import EntsoeClient  # For the client the commands use
+from pyentsoe.exceptions import EntsoeError  # For the errors reported as one line
 
 _log = package_logger("pyentsoe")
 
@@ -38,7 +43,7 @@ def _configure_logging(
     level: str = "WARNING", log_file: str | Path | None = None
 ) -> None:
     """
-    Attach the CLI's console (and optional file) handlers to the package logger.
+    This function attaches the CLI's console (and optional file) handlers to the package logger.
 
     Only the command line calls this; the library itself never configures
     logging. The console handler writes colored records to stderr, so stdout
@@ -67,7 +72,7 @@ def _configure_logging(
 
 class _Cli:
     """
-    Command-line facade over :class:`EntsoeClient`, exposed through python-fire.
+    This class is the command-line facade over :class:`EntsoeClient`, exposed through python-fire.
 
     Each public method becomes a subcommand. Series are returned as text;
     ``--out`` writes them to a file instead and returns a status line. A bare
@@ -83,7 +88,7 @@ class _Cli:
         log_file: str | None = None,
     ) -> None:
         """
-        Set up CLI logging and the client; tests replace ``_client`` with a stub.
+        This method sets up CLI logging and the client; tests replace ``_client`` with a stub.
 
         Args:
             log_level (str): Console log threshold: ``DEBUG``, ``INFO``,
@@ -98,7 +103,7 @@ class _Cli:
     @staticmethod
     def _resolve_out(path: str) -> Path:
         """
-        Route a bare filename into the ``outputs/`` folder.
+        This method routes a bare filename into the ``outputs/`` folder.
 
         Args:
             path (str): The user-supplied destination path.
@@ -112,7 +117,7 @@ class _Cli:
 
     def _emit(self, prices: pd.Series | pd.DataFrame, out: str | None) -> str:
         """
-        Render prices as text, or write them to ``out``.
+        This method renders prices as text, or writes them to ``out``.
 
         Args:
             prices (pd.Series | pd.DataFrame): The prices to show or save: a
@@ -144,7 +149,7 @@ class _Cli:
     @staticmethod
     def areas() -> str:
         """
-        List the bidding zones known by name.
+        This method lists the bidding zones known by name.
 
         Returns:
             str: One line per zone: name, EIC code, time zone and label.
@@ -166,7 +171,7 @@ class _Cli:
         tidy: bool = False,
     ) -> str:
         """
-        Fetch day-ahead prices (EUR/MWh) for one bidding zone over [start, end).
+        This method fetches day-ahead prices (EUR/MWh) for one bidding zone over [start, end).
 
         Args:
             area (str): A zone name (see ``areas``) or an EIC code.
@@ -191,7 +196,7 @@ class _Cli:
         self, start: str, end: str, out: str | None = None, *, tidy: bool = False
     ) -> str:
         """
-        Fetch German day-ahead prices across the 2018 bidding-zone split.
+        This method fetches German day-ahead prices across the 2018 bidding-zone split.
 
         Args:
             start (str): Start date, e.g. ``2015-01-01`` (UTC).
@@ -219,7 +224,7 @@ class _Cli:
         tidy: bool = False,
     ) -> str:
         """
-        Write day-ahead prices to a Parquet file.
+        This method writes day-ahead prices to a Parquet file.
 
         Args:
             path (str): Destination ``.parquet`` path; a bare name goes to
@@ -251,7 +256,7 @@ class _Cli:
         tidy: bool = False,
     ) -> str:
         """
-        Create or incrementally update a CSV of day-ahead prices.
+        This method creates or incrementally updates a CSV of day-ahead prices.
 
         Args:
             path (str): The CSV to create or update; a bare name goes to
@@ -275,7 +280,7 @@ class _Cli:
 
 def main() -> None:
     """
-    Run the Fire-generated command-line interface.
+    This function runs the Fire-generated command-line interface.
 
     An expected error (missing token, unknown area, empty range, HTTP failure)
     prints a concise ``Error: ...`` line and exits with code 1; the traceback
@@ -293,7 +298,7 @@ def main() -> None:
 
 def _utf8_pipes() -> None:
     """
-    Write UTF-8 to stdout and stderr when they are pipes or files.
+    This function writes UTF-8 to stdout and stderr when they are pipes or files.
 
     On Windows, Python writes to a pipe or a file in the ANSI code page
     (cp1252), so non-ASCII text (area names such as Österreich) piped to another program or
@@ -309,7 +314,7 @@ def _utf8_pipes() -> None:
 
 def cli() -> None:
     """
-    Run the ``pyentsoe`` console script (and ``python -m pyentsoe``).
+    This function runs the ``pyentsoe`` console script (and ``python -m pyentsoe``).
 
     The console-script wrapper passes the entry point's return value to
     ``sys.exit``; this returns ``None``, so a successful command exits 0

@@ -1,21 +1,24 @@
-"""Parse ENTSO-E XML market documents into pandas objects."""
+"""This module parses ENTSO-E XML market documents into pandas objects."""
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-import operator
-import re
-import xml.etree.ElementTree as ET  # ruff: ignore[suspicious-xml-etree-import] - safe for this input; see parse_xml
+import operator  # For sorting the pieces by start
+import re  # For the resolution pattern
+import xml.etree.ElementTree as ET  # For parsing the XML  # ruff: ignore[suspicious-xml-etree-import] - safe for this input; see parse_xml
 
-import pandas as pd
+import pandas as pd  # For the price series and time steps
 
-from pyentsoe.exceptions import EntsoeError, NoMatchingDataError
+from pyentsoe.exceptions import (
+    EntsoeError,  # For malformed or refused documents
+    NoMatchingDataError,  # For acknowledgements meaning no data
+)
 
 _RESOLUTION = re.compile(r"^PT(\d+)([MH])$")
 
 
 def _local(tag: str) -> str:
     """
-    Drop the XML namespace from a tag.
+    This function drops the XML namespace from a tag.
 
     Args:
         tag (str): A tag such as ``{urn:...}Period``.
@@ -28,7 +31,7 @@ def _local(tag: str) -> str:
 
 def _child(node: ET.Element, name: str) -> ET.Element | None:
     """
-    Return the first direct child with a given local name.
+    This function returns the first direct child with a given local name.
 
     Args:
         node (ET.Element): The parent element.
@@ -45,7 +48,7 @@ def _child(node: ET.Element, name: str) -> ET.Element | None:
 
 def _children(node: ET.Element, name: str) -> list[ET.Element]:
     """
-    Return every direct child with a given local name.
+    This function returns every direct child with a given local name.
 
     Args:
         node (ET.Element): The parent element.
@@ -59,7 +62,7 @@ def _children(node: ET.Element, name: str) -> list[ET.Element]:
 
 def _text(node: ET.Element, path: str) -> str | None:
     """
-    Return the text at a slash-separated path of local names.
+    This function returns the text at a slash-separated path of local names.
 
     Args:
         node (ET.Element): The element to start from.
@@ -78,7 +81,7 @@ def _text(node: ET.Element, path: str) -> str | None:
 
 def resolution_to_offset(resolution: str) -> pd.Timedelta:
     """
-    Turn an ISO 8601 duration such as ``PT15M`` or ``PT60M`` into a Timedelta.
+    This function turns an ISO 8601 duration such as ``PT15M`` or ``PT60M`` into a Timedelta.
 
     Args:
         resolution (str): The ``<resolution>`` text of a ``<Period>``.
@@ -99,7 +102,7 @@ def resolution_to_offset(resolution: str) -> pd.Timedelta:
 
 def check_acknowledgement(root: ET.Element) -> None:
     """
-    Raise if the document is an acknowledgement (the API's error format).
+    This function raises if the document is an acknowledgement (the API's error format).
 
     Args:
         root (ET.Element): The root element of a response document.
@@ -121,7 +124,7 @@ def check_acknowledgement(root: ET.Element) -> None:
 
 def raise_for_acknowledgement(body: bytes) -> None:
     """
-    Raise the acknowledgement's error if an HTTP error body carries one.
+    This function raises the acknowledgement's error if an HTTP error body carries one.
 
     Bad queries and empty results come back as HTTP 400 with an acknowledgement
     document; a body that is not XML is ignored.
@@ -138,7 +141,7 @@ def raise_for_acknowledgement(body: bytes) -> None:
 
 def _period_series(period: ET.Element) -> pd.Series:
     """
-    Return one ``<Period>`` as a price series on its full regular grid.
+    This function returns one ``<Period>`` as a price series on its full regular grid.
 
     Curve type A03 (used for day-ahead prices since 2023) omits a point when its
     value equals the previous one, so missing positions are filled forward.
@@ -178,7 +181,7 @@ def _period_series(period: ET.Element) -> pd.Series:
 
 def parse_xml(xml_text: str | bytes) -> ET.Element:
     """
-    Parse an API response into an element tree.
+    This function parses an API response into an element tree.
 
     The response comes from the ENTSO-E API over HTTPS. The standard-library
     parser (expat >= 2.4.1, bundled with every supported Python) never resolves
@@ -196,7 +199,7 @@ def parse_xml(xml_text: str | bytes) -> ET.Element:
 
 def parse_prices(xml_text: str | bytes) -> pd.Series:
     """
-    Parse a day-ahead price document (A44) into a UTC-indexed series in EUR/MWh.
+    This function parses a day-ahead price document (A44) into a UTC-indexed series in EUR/MWh.
 
     When the document carries several classification sequences for the same
     hours (some zones publish more than one auction result), only sequence 1 is

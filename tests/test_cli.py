@@ -1,34 +1,34 @@
-"""Tests for :mod:`pyentsoe.cli`; the network is faked throughout."""
+"""This module tests :mod:`pyentsoe.cli`; the network is faked throughout."""
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-import json
-import logging
-import sys
-from pathlib import Path
+import json  # For reading the JSON output
+import logging  # For log levels and the package logger
+import sys  # For faking argv and the standard streams
+from pathlib import Path  # For the output and log paths
 
-import colorlog
-import fire
-import pandas as pd
-import pytest
+import colorlog  # For spotting the coloured console formatter
+import fire  # For running the CLI facade through Fire
+import pandas as pd  # For reading back Parquet output
+import pytest  # For fixtures, output capture and raises checks
 
-import pyentsoe
+import pyentsoe  # For the package's zone table
 from pyentsoe import (
-    EntsoeAuthError,
-    EntsoeClient,
-    cli,
+    EntsoeAuthError,  # For a stub client failure
+    EntsoeClient,  # For registering a token to be masked
+    cli,  # For the CLI module under test
 )
 
 
 def test_cli_areas(cli_facade: cli._Cli) -> None:
-    """``areas`` lists every known zone."""
+    """This function checks that ``areas`` lists every known zone."""
     out = fire.Fire(cli_facade, command=["areas"])
     assert "10YPT-REN------W" in out
     assert len(out.splitlines()) == len(pyentsoe.AREAS)
 
 
 def test_cli_prices_print_and_write(cli_facade: cli._Cli, tmp_path: Path) -> None:
-    """Prices print as text or go to CSV/JSON under ``outputs/``."""
+    """This function checks that prices print as text or go to CSV/JSON under ``outputs/``."""
     out = fire.Fire(
         cli_facade, command=["day-ahead-prices", "PT", "2020-01-01", "2020-01-02"]
     )
@@ -76,7 +76,7 @@ def test_cli_prices_print_and_write(cli_facade: cli._Cli, tmp_path: Path) -> Non
 def test_cli_year_range_is_the_whole_year(
     cli_facade: cli._Cli, fake_api: list[dict[str, str]]
 ) -> None:
-    """``day-ahead-prices PT 2023 2023`` fetches all of 2023 (fire passes ints)."""
+    """This function checks that ``day-ahead-prices PT 2023 2023`` fetches all of 2023 (fire passes ints)."""
     out = fire.Fire(cli_facade, command=["day-ahead-prices", "PT", "2023", "2023"])
     assert "2023" in out
     assert fake_api[0]["periodStart"] == "202301010000"
@@ -86,7 +86,7 @@ def test_cli_year_range_is_the_whole_year(
 def test_main_turns_errors_into_exit_code(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """Expected errors print one line and exit with code 1."""
+    """This function checks that expected errors print one line and exit with code 1."""
 
     def boom(*_a: object, **_k: object) -> None:
         msg = "no token"
@@ -102,7 +102,7 @@ def test_main_turns_errors_into_exit_code(
 def test_main_masks_the_token_in_an_unexpected_traceback(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """An unexpected error exits 1 and its printed traceback has the token masked."""
+    """This function checks that an unexpected error exits 1 and its printed traceback has the token masked."""
     canary = "44444444-canary-0000-000000000000"
     EntsoeClient(canary)
 
@@ -123,7 +123,7 @@ def test_main_masks_the_token_in_an_unexpected_traceback(
 def test_cli_write_is_logged(
     cli_facade: cli._Cli, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """Writing an extract is reported at INFO."""
+    """This function checks that writing an extract is reported at INFO."""
     with caplog.at_level(logging.INFO, logger="pyentsoe"):
         fire.Fire(
             cli_facade,
@@ -140,13 +140,13 @@ def test_cli_write_is_logged(
 
 
 def test_configure_logging_rejects_unknown_level() -> None:
-    """A misspelled level is a clear error, not a silent default."""
+    """This function checks that a misspelled level is a clear error, not a silent default."""
     with pytest.raises(ValueError, match="log_level must be one of"):
         cli._configure_logging("loud")
 
 
 def test_configure_logging_does_not_stack_handlers() -> None:
-    """Reconfiguring replaces the CLI handlers instead of adding more."""
+    """This function checks that reconfiguring replaces the CLI handlers instead of adding more."""
     cli._configure_logging("INFO")
     cli._configure_logging("DEBUG")
     log = logging.getLogger("pyentsoe")
@@ -158,7 +158,7 @@ def test_configure_logging_does_not_stack_handlers() -> None:
 def test_configure_logging_console_goes_to_stderr(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """Console log lines go to stderr so stdout stays pipeable."""
+    """This function checks that console log lines go to stderr so stdout stays pipeable."""
     cli._configure_logging("INFO")
     logging.getLogger("pyentsoe").info("hello from the log")
     captured = capsys.readouterr()
@@ -167,7 +167,7 @@ def test_configure_logging_console_goes_to_stderr(
 
 
 def test_configure_logging_file_gets_debug(tmp_path: Path) -> None:
-    """The log file records DEBUG lines even when the console is quieter."""
+    """This function checks that the log file records DEBUG lines even when the console is quieter."""
     log_file = tmp_path / "run.log"
     cli._configure_logging("WARNING", str(log_file))
     logging.getLogger("pyentsoe").debug("detail for the file")
@@ -185,7 +185,7 @@ def test_configure_logging_file_gets_debug(tmp_path: Path) -> None:
 def test_cli_log_level_flag(
     command: list[str], capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """--log-level works before or after the subcommand."""
+    """This function checks that --log-level works before or after the subcommand."""
     out = fire.Fire(cli._Cli, command=command)
     assert "10YPT-REN------W" in out
     assert logging.getLogger("pyentsoe").level == logging.INFO
@@ -195,7 +195,7 @@ def test_cli_log_level_flag(
 def test_cli_bare_log_file_goes_to_outputs(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """A bare --log-file name is written into ``outputs/``."""
+    """This function checks that a bare --log-file name is written into ``outputs/``."""
     monkeypatch.chdir(tmp_path)
     fire.Fire(cli._Cli, command=["areas", "--log-file", "run.log"])
     logging.getLogger("pyentsoe").debug("into the file")
@@ -203,13 +203,13 @@ def test_cli_bare_log_file_goes_to_outputs(
 
 
 def _raise_kaboom() -> None:
-    """Raise an error, so a test can log a real traceback."""
+    """This function raises an error, so a test can log a real traceback."""
     msg = "kaboom"
     raise RuntimeError(msg)
 
 
 def test_log_file_traceback_has_no_color(tmp_path: Path) -> None:
-    """A traceback colored on the console is written plain to the log file."""
+    """This function checks that a traceback colored on the console is written plain to the log file."""
     log_file = tmp_path / "run.log"
     cli._configure_logging("DEBUG", str(log_file))
     log = logging.getLogger("pyentsoe")
@@ -228,7 +228,7 @@ def test_log_file_traceback_has_no_color(tmp_path: Path) -> None:
 def test_main_writes_traceback_to_log_file(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """On an expected error the log file keeps the full traceback."""
+    """This function checks that on an expected error the log file keeps the full traceback."""
     log_file = tmp_path / "entsoe.log"
     monkeypatch.setattr(
         sys,
@@ -252,7 +252,7 @@ def test_main_writes_traceback_to_log_file(
 
 
 def test_cli_tidy_parquet_and_update(cli_facade: cli._Cli, tmp_path: Path) -> None:
-    """--tidy, .parquet output, to-parquet and update-csv work through fire."""
+    """This function checks that --tidy, .parquet output, to-parquet and update-csv work through fire."""
     base = ["PT", "2020-01-01", "2020-01-02"]
     out = fire.Fire(cli_facade, command=["day-ahead-prices", *base, "--tidy"])
     assert "EUR/MWh" in out
@@ -286,20 +286,20 @@ def test_cli_tidy_parquet_and_update(cli_facade: cli._Cli, tmp_path: Path) -> No
 
 
 def test_utf8_pipes(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Piped standard streams are switched to UTF-8."""
+    """This function checks that piped standard streams are switched to UTF-8."""
 
     class Stream:
         def __init__(self) -> None:
-            """Start in the Windows ANSI code page."""
+            """This method starts in the Windows ANSI code page."""
             self.encoding = "cp1252"
 
         @staticmethod
         def isatty() -> bool:
-            """Pretend to be a pipe."""
+            """This method pretends to be a pipe."""
             return False
 
         def reconfigure(self, encoding: str) -> None:
-            """Take the new encoding."""
+            """This method takes the new encoding."""
             self.encoding = encoding
 
     piped = Stream()
@@ -311,7 +311,7 @@ def test_utf8_pipes(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_cli_runs_main(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The console-script target sets up the pipes, then runs main."""
+    """This function checks that the console-script target sets up the pipes, then runs main."""
     calls: list[str] = []
     monkeypatch.setattr(cli, "_utf8_pipes", lambda: calls.append("pipes"))
     monkeypatch.setattr(cli, "main", lambda: calls.append("main"))

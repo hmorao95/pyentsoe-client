@@ -1,15 +1,15 @@
-"""Tests for the package interface: exports and versions."""
+"""This module tests the package interface: exports and versions."""
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-import pyentsoe
-from fakes import ROOT
-from pyentsoe import cli
+import pyentsoe  # For the package's version and exports
+from fakes import ROOT  # For the repository root
+from pyentsoe import cli  # For the CLI's main function
 
 
 # -- metadata --------------------------------------------------------------
 def test_version_matches_citation_and_package() -> None:
-    """pyproject.toml, CITATION.cff, the README and ``__version__`` agree."""
+    """This function checks that pyproject.toml, CITATION.cff, the README and ``__version__`` agree."""
     pyproject = (ROOT / "pyproject.toml").read_text("utf-8")
     version = pyproject.split('\nversion = "', 1)[1].split('"', 1)[0]
     citation = (ROOT / "CITATION.cff").read_text("utf-8")
@@ -20,7 +20,7 @@ def test_version_matches_citation_and_package() -> None:
 
 
 def test_public_names() -> None:
-    """The package exports the same names as before the move to the standard layout."""
+    """This function checks that the package exports the same names as before the move to the standard layout."""
     assert sorted(pyentsoe.__all__) == [
         "AREAS",
         "Area",

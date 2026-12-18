@@ -1,14 +1,14 @@
 """
-Bidding-zone codes (EIC) for the ENTSO-E Transparency Platform.
+This module lists the bidding-zone codes (EIC) for the ENTSO-E Transparency Platform.
 
 Names follow the entsoe-py convention, so code written for that package carries
 over. The list covers the euro area plus the zones a euro-area study needs for
 splicing.
 """
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-from typing import NamedTuple
+from typing import NamedTuple  # For the Area record
 
 #: Length of an Energy Identification Code (EIC), such as ``10YFR-RTE------C``.
 EIC_LENGTH = 16
@@ -16,7 +16,7 @@ EIC_LENGTH = 16
 
 class Area(NamedTuple):
     """
-    One bidding zone.
+    This class is one bidding zone.
 
     Attributes:
         code (str): The zone's 16-character EIC code, used in API queries.
@@ -72,7 +72,7 @@ DE_LU_SPLIT = "2018-09-30T22:00Z"
 
 def lookup(area: str) -> Area:
     """
-    Return the :class:`Area` for a name such as ``"FR"`` or a raw EIC code.
+    This function returns the :class:`Area` for a name such as ``"FR"`` or a raw EIC code.
 
     Names and codes match in any case (``"de_lu"`` is ``"DE_LU"``). A
     16-character EIC code that is not in :data:`AREAS` is accepted as is, with

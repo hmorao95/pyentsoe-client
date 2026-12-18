@@ -1,49 +1,49 @@
-"""Tests for :mod:`pyentsoe.client`; the network is faked throughout."""
+"""This module tests :mod:`pyentsoe.client`; the network is faked throughout."""
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-import logging
-import re
-import ssl
-import urllib.parse
-from typing import TYPE_CHECKING
+import logging  # For the captured log levels
+import re  # For matching the answer log lines
+import ssl  # For a certificate failure
+import urllib.parse  # For reading and encoding query strings
+from typing import TYPE_CHECKING  # For imports needed only by the type checker
 
-import pandas as pd
-import pytest
-import requests
-import responses
-from wrapkit.testing import FakeSession
+import pandas as pd  # For the chunk bounds and timestamps
+import pytest  # For fixtures, log capture and raises checks
+import requests  # For transport errors and request types
+import responses  # For the HTTP mock
+from wrapkit.testing import FakeSession  # For a caller's own session
 
-import pyentsoe
+import pyentsoe  # For the package's re-exported rate limit
 from fakes import (
-    ACK_OTHER,
-    FAKE_TOKEN,
-    day_document,
-    failing,
-    request_kwargs,
-    serve,
+    ACK_OTHER,  # For an error acknowledgement
+    FAKE_TOKEN,  # For the dummy token
+    day_document,  # For a one-day price document
+    failing,  # For answers that fail, then succeed
+    request_kwargs,  # For the arguments passed to the adapter
+    serve,  # For answering the API's GETs
 )
 from pyentsoe import (
-    EntsoeAuthError,
-    EntsoeClient,
-    EntsoeError,
-    EntsoeHTTPError,
-    EntsoeRateLimitError,
-    NoMatchingDataError,
-    RateLimitError,
-    lookup,
+    EntsoeAuthError,  # For token errors
+    EntsoeClient,  # For the client under test
+    EntsoeError,  # For the base error expected
+    EntsoeHTTPError,  # For HTTP errors expected
+    EntsoeRateLimitError,  # For the HTTP 429 error
+    NoMatchingDataError,  # For the no-data error
+    RateLimitError,  # For the too-fast throttle error
+    lookup,  # For the zones' EIC codes
 )
-from pyentsoe import client as client_module
-from pyentsoe.client import year_chunks
+from pyentsoe import client as client_module  # For the base URL and User-Agent
+from pyentsoe.client import year_chunks  # For the chunk splitter under test
 
 if TYPE_CHECKING:
     from fakes import (
-        Outcome,
+        Outcome,  # For the handler's return type
     )
 
 
 def test_year_chunks_split_at_utc_new_year() -> None:
-    """Ranges are split at each UTC new year."""
+    """This function checks that ranges are split at each UTC new year."""
     chunks = year_chunks(
         pd.Timestamp("2015-06-01", tz="UTC"), pd.Timestamp("2017-03-01", tz="UTC")
     )
@@ -57,7 +57,7 @@ def test_year_chunks_split_at_utc_new_year() -> None:
 
 # -- client with a fake network ----------------------------------------------
 def test_missing_token_raises(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Without a token, a request fails before touching the network."""
+    """This function checks that without a token, a request fails before touching the network."""
     monkeypatch.delenv("ENTSOE_API_TOKEN", raising=False)
     with pytest.raises(EntsoeAuthError):
         EntsoeClient().day_ahead_prices("FR", "2020-01-01", "2020-01-02")
@@ -66,7 +66,7 @@ def test_missing_token_raises(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_token_from_environment_is_sent(
     monkeypatch: pytest.MonkeyPatch, fake_api: list[dict[str, str]]
 ) -> None:
-    """The environment token is sent as ``securityToken``."""
+    """This function checks that the environment token is sent as ``securityToken``."""
     monkeypatch.setenv("ENTSOE_API_TOKEN", FAKE_TOKEN)
     EntsoeClient(throttle=0).day_ahead_prices("FR", "2020-01-01", "2020-01-02")
     assert fake_api[0]["securityToken"] == FAKE_TOKEN
@@ -74,18 +74,18 @@ def test_token_from_environment_is_sent(
 
 
 def test_repr_hides_token() -> None:
-    """The token never appears in the client's repr."""
+    """This function checks that the token never appears in the client's repr."""
     assert FAKE_TOKEN not in repr(EntsoeClient(FAKE_TOKEN))
 
 
 def test_base_url_must_be_http() -> None:
-    """Only http(s) base URLs are accepted."""
+    """This function checks that only http(s) base URLs are accepted."""
     with pytest.raises(ValueError, match="http"):
         EntsoeClient(FAKE_TOKEN, base_url="file:///etc")
 
 
 def test_end_must_follow_start(fake_api: list[dict[str, str]]) -> None:
-    """An empty or reversed range is rejected."""
+    """This function checks that an empty or reversed range is rejected."""
     with pytest.raises(ValueError, match="after start"):
         EntsoeClient(FAKE_TOKEN).day_ahead_prices("FR", "2020-01-02", "2020-01-01")
     assert not fake_api
@@ -94,7 +94,7 @@ def test_end_must_follow_start(fake_api: list[dict[str, str]]) -> None:
 def test_multi_year_request_is_chunked_and_skips_empty_years(
     fake_api: list[dict[str, str]],
 ) -> None:
-    """Years are fetched separately and a "no data" year is skipped."""
+    """This function checks that years are fetched separately and a "no data" year is skipped."""
     client = EntsoeClient(FAKE_TOKEN, throttle=0)
     prices = client.day_ahead_prices("ES", "2015-01-01", "2018-01-01")
     assert [c["periodStart"][:4] for c in fake_api] == ["2015", "2016", "2017"]
@@ -102,13 +102,13 @@ def test_multi_year_request_is_chunked_and_skips_empty_years(
 
 
 def test_all_empty_range_raises(fake_api: list[dict[str, str]]) -> None:
-    """If every chunk is empty, NoMatchingDataError is raised."""
+    """This function checks that NoMatchingDataError is raised if every chunk is empty."""
     with pytest.raises(NoMatchingDataError):
         EntsoeClient(FAKE_TOKEN).day_ahead_prices("ES", "2016-02-01", "2016-03-01")
 
 
 def test_local_time_zone(fake_api: list[dict[str, str]]) -> None:
-    """``tz="local"`` converts to the zone's own time; other names pass through."""
+    """This function checks that ``tz="local"`` converts to the zone's own time and other names pass through."""
     client = EntsoeClient(FAKE_TOKEN)
     local = client.day_ahead_prices("PT", "2020-01-01", "2020-01-02", tz="local")
     assert str(pd.DatetimeIndex(local.index).tz) == "Europe/Lisbon"
@@ -119,7 +119,7 @@ def test_local_time_zone(fake_api: list[dict[str, str]]) -> None:
 def test_spliced_germany_uses_old_zone_before_split(
     fake_api: list[dict[str, str]],
 ) -> None:
-    """Before the 2018 split the DE-AT-LU zone is queried, after it DE-LU."""
+    """This function checks that the DE-AT-LU zone is queried before the 2018 split and DE-LU after it."""
     client = EntsoeClient(FAKE_TOKEN, throttle=0)
     prices = client.day_ahead_prices_spliced("2018-09-01", "2018-11-01")
     domains = [c["in_Domain"] for c in fake_api]
@@ -129,7 +129,7 @@ def test_spliced_germany_uses_old_zone_before_split(
 
 
 def test_errors_do_not_leak_token(api: responses.RequestsMock) -> None:
-    """A network error message has the token removed."""
+    """This function checks that a network error message has the token removed."""
 
     def callback(
         request: requests.PreparedRequest,
@@ -145,7 +145,7 @@ def test_errors_do_not_leak_token(api: responses.RequestsMock) -> None:
 
 
 def test_http_401_is_auth_error(api: responses.RequestsMock) -> None:
-    """HTTP 401 means a rejected token, reported without the token."""
+    """This function checks that HTTP 401 means a rejected token, reported without the token."""
     serve(api, lambda _query: (401, b""))
     with pytest.raises(EntsoeAuthError) as info:
         EntsoeClient(FAKE_TOKEN, throttle=0).day_ahead_prices(
@@ -155,7 +155,7 @@ def test_http_401_is_auth_error(api: responses.RequestsMock) -> None:
 
 
 def test_transient_errors_are_retried(api: responses.RequestsMock) -> None:
-    """HTTP 503 and a network error are retried until the request succeeds."""
+    """This function checks that HTTP 503 and a network error are retried until the request succeeds."""
     failing(api, (503, b""), requests.ConnectionError("reset"))
     prices = EntsoeClient(FAKE_TOKEN, max_retries=2).day_ahead_prices(
         "FR", "2020-01-01", "2020-01-02"
@@ -164,7 +164,7 @@ def test_transient_errors_are_retried(api: responses.RequestsMock) -> None:
 
 
 def test_http_error_after_retries(api: responses.RequestsMock) -> None:
-    """A persistent 5xx ends in EntsoeHTTPError."""
+    """This function checks that a persistent 5xx ends in EntsoeHTTPError."""
     failing(api, (500, b""), (500, b""))
     with pytest.raises(EntsoeHTTPError, match="HTTP 500"):
         EntsoeClient(FAKE_TOKEN, max_retries=1).day_ahead_prices(
@@ -176,7 +176,7 @@ def test_http_error_after_retries(api: responses.RequestsMock) -> None:
     "body", [b"not xml", ACK_OTHER], ids=["not-xml", "acknowledgement"]
 )
 def test_http_400_bodies(api: responses.RequestsMock, body: bytes) -> None:
-    """A 400 reports its acknowledgement, or a plain HTTP error if it has none."""
+    """This function checks that a 400 reports its acknowledgement, or a plain HTTP error if it has none."""
     failing(api, (400, body))
     with pytest.raises(EntsoeError) as info:
         EntsoeClient(FAKE_TOKEN).day_ahead_prices("FR", "2020-01-01", "2020-01-02")
@@ -185,7 +185,7 @@ def test_http_400_bodies(api: responses.RequestsMock, body: bytes) -> None:
 
 
 def test_retry_loop_without_attempts_reports_failure() -> None:
-    """A negative retry count makes no attempt and fails cleanly."""
+    """This function checks that a negative retry count makes no attempt and fails cleanly."""
     client = EntsoeClient(FAKE_TOKEN, max_retries=-1)
     with pytest.raises(EntsoeError, match="after retries"):
         client.day_ahead_prices("FR", "2020-01-01", "2020-01-02")
@@ -195,7 +195,7 @@ def test_retry_loop_without_attempts_reports_failure() -> None:
 def test_default_session_sends_package_user_agent(
     fake_api: list[dict[str, str]], api: responses.RequestsMock
 ) -> None:
-    """The session the client creates sends the package User-Agent."""
+    """This function checks that the session the client creates sends the package User-Agent."""
     client = EntsoeClient(FAKE_TOKEN, throttle=0)
     assert isinstance(client.session, requests.Session)
     client.day_ahead_prices("FR", "2020-01-01", "2020-01-02")
@@ -207,7 +207,7 @@ def test_default_session_sends_package_user_agent(
 def test_caller_session_is_used_as_passed(
     fake_api: list[dict[str, str]], api: responses.RequestsMock
 ) -> None:
-    """A caller's session sends the request, and its headers are left alone."""
+    """This function checks that a caller's session sends the request, and its headers are left alone."""
     session = requests.Session()
     session.headers["User-Agent"] = "my-app/1.0"
     session.headers["X-Trace"] = "abc"
@@ -224,7 +224,7 @@ def test_caller_session_is_used_as_passed(
 def test_timeout_is_passed_to_requests(
     fake_api: list[dict[str, str]], api: responses.RequestsMock
 ) -> None:
-    """The client's timeout reaches every request."""
+    """This function checks that the client's timeout reaches every request."""
     EntsoeClient(FAKE_TOKEN, timeout=7.5, throttle=0).day_ahead_prices(
         "FR", "2020-01-01", "2020-01-02"
     )
@@ -234,7 +234,7 @@ def test_timeout_is_passed_to_requests(
 def test_query_string_matches_the_old_encoding(
     fake_api: list[dict[str, str]], api: responses.RequestsMock
 ) -> None:
-    """The token comes first, then the parameters, urlencoded as before."""
+    """This function checks that the token comes first, then the parameters, urlencoded as before."""
     EntsoeClient(FAKE_TOKEN, throttle=0).day_ahead_prices(
         "FR", "2020-01-01", "2020-01-02"
     )
@@ -266,7 +266,7 @@ def test_requests_network_errors_are_retried(
     caplog: pytest.LogCaptureFixture,
     error: requests.RequestException,
 ) -> None:
-    """Connection, timeout and truncated-body errors are retried with a WARNING."""
+    """This function checks that connection, timeout and truncated-body errors are retried with a WARNING."""
     failing(api, error)
     with caplog.at_level(logging.WARNING, logger="pyentsoe"):
         prices = EntsoeClient(FAKE_TOKEN, max_retries=1).day_ahead_prices(
@@ -278,7 +278,7 @@ def test_requests_network_errors_are_retried(
 
 
 def test_network_error_after_retries_is_redacted(api: responses.RequestsMock) -> None:
-    """A network error that outlasts the retries is an EntsoeError without the token."""
+    """This function checks that a network error that outlasts the retries is an EntsoeError without the token."""
     url = f"{client_module.DEFAULT_BASE_URL}?securityToken={FAKE_TOKEN}"
     error = requests.ConnectionError(f"Max retries exceeded with url: {url}")
     failing(api, error, error)
@@ -291,7 +291,7 @@ def test_network_error_after_retries_is_redacted(api: responses.RequestsMock) ->
 
 
 def test_other_request_errors_are_not_retried(api: responses.RequestsMock) -> None:
-    """Any other requests failure is an EntsoeError at once, token removed."""
+    """This function checks that any other requests failure is an EntsoeError at once, token removed."""
     failing(api, requests.TooManyRedirects(f"redirect loop with {FAKE_TOKEN}"))
     with pytest.raises(EntsoeError, match="redirect loop") as info:
         EntsoeClient(FAKE_TOKEN, max_retries=3).day_ahead_prices(
@@ -303,7 +303,7 @@ def test_other_request_errors_are_not_retried(api: responses.RequestsMock) -> No
 
 
 def test_unregistered_request_never_leaves(api: responses.RequestsMock) -> None:
-    """With nothing registered, the mock refuses the call instead of the network."""
+    """This function checks that with nothing registered, the mock refuses the call instead of the network."""
     with pytest.raises(EntsoeError, match="request failed"):
         EntsoeClient(FAKE_TOKEN, max_retries=0).day_ahead_prices(
             "FR", "2020-01-01", "2020-01-02"
@@ -328,13 +328,13 @@ def test_unregistered_request_never_leaves(api: responses.RequestsMock) -> None:
     ],
 )
 def test_end_bound(end: str | pd.Timestamp, bound: str) -> None:
-    """A period end runs to the start of the next period; instants are kept."""
+    """This function checks that a period end runs to the start of the next period and instants are kept."""
     assert client_module._end_utc(end) == pd.Timestamp(bound, tz="UTC")
 
 
 @pytest.mark.parametrize("start", ["202406", "2024-06"])
 def test_month_start_without_dash(fake_api: list[dict[str, str]], start: str) -> None:
-    """``start="202406"`` is the start of June 2024, like ``end="202406"``."""
+    """This function checks that ``start="202406"`` is the start of June 2024, like ``end="202406"``."""
     EntsoeClient(FAKE_TOKEN, throttle=0).day_ahead_prices("FR", start, "202406")
     assert [(c["periodStart"], c["periodEnd"]) for c in fake_api] == [
         ("202406010000", "202407010000")
@@ -344,7 +344,7 @@ def test_month_start_without_dash(fake_api: list[dict[str, str]], start: str) ->
 def test_year_start_and_end_cover_the_whole_year(
     fake_api: list[dict[str, str]],
 ) -> None:
-    """``("2023", "2023")`` is all of 2023 rather than an empty range."""
+    """This function checks that ``("2023", "2023")`` is all of 2023 rather than an empty range."""
     EntsoeClient(FAKE_TOKEN, throttle=0).day_ahead_prices("FR", "2023", "2023")
     assert [(c["periodStart"], c["periodEnd"]) for c in fake_api] == [
         ("202301010000", "202401010000")
@@ -352,14 +352,14 @@ def test_year_start_and_end_cover_the_whole_year(
 
 
 def test_month_end_covers_the_whole_month(fake_api: list[dict[str, str]]) -> None:
-    """A month end includes that month's last day."""
+    """This function checks that a month end includes that month's last day."""
     EntsoeClient(FAKE_TOKEN, throttle=0).day_ahead_prices("FR", "2023-01", "2023-06")
     assert fake_api[0]["periodStart"] == "202301010000"
     assert fake_api[0]["periodEnd"] == "202307010000"
 
 
 def test_explicit_end_stays_exclusive(fake_api: list[dict[str, str]]) -> None:
-    """A full date end is still the exclusive upper instant."""
+    """This function checks that a full date end is still the exclusive upper instant."""
     EntsoeClient(FAKE_TOKEN, throttle=0).day_ahead_prices(
         "FR", "2023-01-01", "2023-06-30"
     )
@@ -369,7 +369,7 @@ def test_explicit_end_stays_exclusive(fake_api: list[dict[str, str]]) -> None:
 def test_spliced_year_end_covers_the_whole_year(
     fake_api: list[dict[str, str]],
 ) -> None:
-    """The spliced German series honours a year end too."""
+    """This function checks that the spliced German series honours a year end too."""
     EntsoeClient(FAKE_TOKEN, throttle=0).day_ahead_prices_spliced("2018", "2018")
     assert [c["in_Domain"] for c in fake_api] == [
         lookup("DE_AT_LU").code,
@@ -381,7 +381,7 @@ def test_spliced_year_end_covers_the_whole_year(
 def test_request_logs_without_the_token(
     fake_api: list[dict[str, str]], caplog: pytest.LogCaptureFixture
 ) -> None:
-    """Request, status and chunk lines are logged, and the token never is."""
+    """This function checks that request, status and chunk lines are logged, and the token never is."""
     canary = "11111111-canary-0000-000000000000"
     client = EntsoeClient(canary, throttle=0.5)
     with caplog.at_level(logging.DEBUG, logger="pyentsoe"):
@@ -399,7 +399,7 @@ def test_request_logs_without_the_token(
 def test_retries_are_logged_without_the_token(
     api: responses.RequestsMock, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """Each retry is a WARNING naming the reason; a URL in it is redacted."""
+    """This function checks that each retry is a WARNING naming the reason, with any URL in it redacted."""
     canary = "22222222-canary-0000-000000000000"
     url = f"https://example.invalid/?securityToken={canary}"
     failing(api, (503, b""), requests.ConnectionError(f"reset at {url}"))
@@ -427,7 +427,7 @@ def test_retries_are_logged_without_the_token(
 def test_logged_urls_are_redacted(
     logger_name: str, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """A URL with the token in the query comes out masked."""
+    """This function checks that a URL with the token in the query comes out masked."""
     canary = "33333333-canary-0000-000000000000"
     EntsoeClient(canary)
     with caplog.at_level(logging.DEBUG, logger=logger_name):
@@ -441,7 +441,7 @@ def test_logged_urls_are_redacted(
 def test_urllib3_debug_request_line_is_masked(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """urllib3's own DEBUG request line, with the token in the URL, is masked."""
+    """This function checks that urllib3's own DEBUG request line, with the token in the URL, is masked."""
     canary = "55555555-canary-0000-000000000000"
     EntsoeClient(canary)
     with caplog.at_level(logging.DEBUG, logger="urllib3.connectionpool"):
@@ -464,7 +464,7 @@ def test_urllib3_debug_request_line_is_masked(
 def test_redaction_masks_registered_token_outside_urls(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """A registered token is masked even when it is not in a query string."""
+    """This function checks that a registered token is masked even when it is not in a query string."""
     canary = "44444444-canary-0000-000000000000"
     EntsoeClient(canary)
     with caplog.at_level(logging.DEBUG, logger="pyentsoe"):
@@ -474,7 +474,7 @@ def test_redaction_masks_registered_token_outside_urls(
 
 
 def test_short_tokens_are_not_registered(caplog: pytest.LogCaptureFixture) -> None:
-    """A tiny token is not masked as plain text, which would mangle other words."""
+    """This function checks that a tiny token is not masked as plain text, which would mangle other words."""
     EntsoeClient("k")
     with caplog.at_level(logging.DEBUG, logger="pyentsoe"):
         logging.getLogger("pyentsoe").debug("keep kites")
@@ -483,7 +483,7 @@ def test_short_tokens_are_not_registered(caplog: pytest.LogCaptureFixture) -> No
 
 # -- request limit -----------------------------------------------------------
 def count_waits(client: EntsoeClient, monkeypatch: pytest.MonkeyPatch) -> list[int]:
-    """Count the throttle waits of ``client``, one list item per wait."""
+    """This function counts the throttle waits of ``client``, one list item per wait."""
     waits: list[int] = []
     original = client._throttle.wait
 
@@ -496,7 +496,7 @@ def count_waits(client: EntsoeClient, monkeypatch: pytest.MonkeyPatch) -> list[i
 
 
 def test_rate_limit_is_the_published_one() -> None:
-    """The limit is 400 a minute per token, with its source and read date."""
+    """This function checks that the limit is 400 a minute per token, with its source and read date."""
     limit = pyentsoe.RATE_LIMIT
     assert limit.per_minute == 400
     assert limit.interval == pytest.approx(0.15)
@@ -505,29 +505,29 @@ def test_rate_limit_is_the_published_one() -> None:
 
 
 def test_default_throttle_is_slower_than_the_limit() -> None:
-    """The default keeps 0.2 s between requests, below the limit's 0.15 s."""
+    """This function checks that the default keeps 0.2 s between requests, below the limit's 0.15 s."""
     assert EntsoeClient(FAKE_TOKEN).throttle == pytest.approx(0.2)
 
 
 @pytest.mark.parametrize("throttle", [None, 0], ids=["none", "zero"])
 def test_throttle_cannot_be_disabled(throttle: float | None) -> None:
-    """``None`` or ``0`` means the limit's own spacing, not no throttle."""
+    """This function checks that ``None`` or ``0`` means the limit's own spacing, not no throttle."""
     assert EntsoeClient(FAKE_TOKEN, throttle=throttle).throttle == pytest.approx(0.15)
 
 
 def test_slower_throttle_is_kept() -> None:
-    """A longer pause than the limit's is allowed."""
+    """This function checks that a longer pause than the limit's is allowed."""
     assert EntsoeClient(FAKE_TOKEN, throttle=1.5).throttle == pytest.approx(1.5)
 
 
 def test_faster_throttle_raises() -> None:
-    """Asking for more than 400 requests a minute is refused at construction."""
+    """This function checks that asking for more than 400 requests a minute is refused at construction."""
     with pytest.raises(RateLimitError, match="400"):
         EntsoeClient(FAKE_TOKEN, throttle=0.1)
 
 
 def test_clients_share_one_budget() -> None:
-    """Clients of the same API host draw on one request history."""
+    """This function checks that clients of the same API host draw on one request history."""
     one, two = EntsoeClient(FAKE_TOKEN), EntsoeClient(FAKE_TOKEN, throttle=None)
     other = EntsoeClient(FAKE_TOKEN, base_url="https://example.test/api")
     assert one._throttle._state is two._throttle._state
@@ -537,7 +537,7 @@ def test_clients_share_one_budget() -> None:
 def test_every_attempt_waits_on_the_throttle(
     api: responses.RequestsMock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Retries wait on the throttle too, not only successful requests."""
+    """This function checks that retries wait on the throttle too, not only successful requests."""
     failing(api, (503, b""), requests.ConnectionError("reset"))
     client = EntsoeClient(FAKE_TOKEN, max_retries=2)
     waits = count_waits(client, monkeypatch)
@@ -548,7 +548,7 @@ def test_every_attempt_waits_on_the_throttle(
 def test_every_chunk_waits_and_repeats_are_requested_again(
     fake_api: list[dict[str, str]], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Each yearly chunk waits on the throttle; a repeat call asks the API again."""
+    """This function checks that each yearly chunk waits on the throttle and a repeat call asks the API again."""
     client = EntsoeClient(FAKE_TOKEN)
     waits = count_waits(client, monkeypatch)
     client.day_ahead_prices("PT", "2018-01-01", "2020-01-01")
@@ -558,7 +558,7 @@ def test_every_chunk_waits_and_repeats_are_requested_again(
 
 
 def test_http_429_is_not_retried(api: responses.RequestsMock) -> None:
-    """A 429 means a ban of about 10 minutes: raise at once, no retry."""
+    """This function checks that a 429, a ban of about 10 minutes, raises at once with no retry."""
     calls: list[dict[str, str]] = []
 
     def handler(query: dict[str, str]) -> Outcome:
@@ -576,7 +576,7 @@ def test_http_429_is_not_retried(api: responses.RequestsMock) -> None:
 
 
 def answer_503(api: responses.RequestsMock, retry_after: str) -> list[int]:
-    """Answer one 503 with ``Retry-After``, then a document; count the calls."""
+    """This function answers one 503 with ``Retry-After``, then a document, counting the calls."""
     calls: list[int] = []
 
     def callback(
@@ -594,7 +594,7 @@ def answer_503(api: responses.RequestsMock, retry_after: str) -> list[int]:
 def test_retry_after_is_honoured_in_full(
     api: responses.RequestsMock, wrapkit_sleeps: list[float]
 ) -> None:
-    """A 503 with ``Retry-After: 45`` waits 45 s, not the shorter backoff."""
+    """This function checks that a 503 with ``Retry-After: 45`` waits 45 s, not the shorter backoff."""
     calls = answer_503(api, "45")
     EntsoeClient(FAKE_TOKEN, max_retries=2).day_ahead_prices(
         "FR", "2020-01-01", "2020-01-02"
@@ -604,7 +604,7 @@ def test_retry_after_is_honoured_in_full(
 
 
 def test_long_retry_after_is_not_cut_short(api: responses.RequestsMock) -> None:
-    """A ``Retry-After`` longer than 120 s ends the retries instead."""
+    """This function checks that a ``Retry-After`` longer than 120 s ends the retries instead."""
     calls = answer_503(api, "600")
     with pytest.raises(EntsoeHTTPError, match="HTTP 503"):
         EntsoeClient(FAKE_TOKEN, max_retries=2).day_ahead_prices(
@@ -615,7 +615,7 @@ def test_long_retry_after_is_not_cut_short(api: responses.RequestsMock) -> None:
 
 # -- wrapkit BaseClient hooks --------------------------------------------------
 def test_repr_shows_the_settings() -> None:
-    """``repr`` names the base URL, whether a token is set and the timeout."""
+    """This function checks that ``repr`` names the base URL, whether a token is set and the timeout."""
     assert repr(EntsoeClient(FAKE_TOKEN)) == (
         "EntsoeClient(base_url='https://web-api.tp.entsoe.eu/api', api_key=set, "
         "timeout=120)"
@@ -623,7 +623,7 @@ def test_repr_shows_the_settings() -> None:
 
 
 def test_repr_without_a_token(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A client without a token says so in its ``repr``."""
+    """This function checks that a client without a token says so in its ``repr``."""
     monkeypatch.delenv("ENTSOE_API_TOKEN", raising=False)
     assert "api_key=unset" in repr(EntsoeClient())
 
@@ -631,7 +631,7 @@ def test_repr_without_a_token(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_empty_token_falls_back_to_the_environment(
     monkeypatch: pytest.MonkeyPatch, fake_api: list[dict[str, str]]
 ) -> None:
-    """``token=""`` reads ``ENTSOE_API_TOKEN``, as ``None`` does."""
+    """This function checks that ``token=""`` reads ``ENTSOE_API_TOKEN``, as ``None`` does."""
     monkeypatch.setenv("ENTSOE_API_TOKEN", FAKE_TOKEN)
     EntsoeClient("", throttle=0).day_ahead_prices("FR", "2020-01-01", "2020-01-02")
     assert fake_api[0]["securityToken"] == FAKE_TOKEN
@@ -640,7 +640,7 @@ def test_empty_token_falls_back_to_the_environment(
 def test_assigned_session_keeps_its_user_agent(
     fake_api: list[dict[str, str]], api: responses.RequestsMock
 ) -> None:
-    """A caller's session assigned after construction keeps its own User-Agent."""
+    """This function checks that a caller's session assigned after construction keeps its own User-Agent."""
     client = EntsoeClient(FAKE_TOKEN, throttle=0)
     session = requests.Session()
     session.headers["User-Agent"] = "my-app/2.0"
@@ -651,7 +651,7 @@ def test_assigned_session_keeps_its_user_agent(
 
 
 def test_close_leaves_a_caller_session_open() -> None:
-    """Leaving a ``with`` block closes only a session the client created."""
+    """This function checks that leaving a ``with`` block closes only a session the client created."""
     session = FakeSession()
     with EntsoeClient(FAKE_TOKEN, session=session) as client:
         assert client.session is session
@@ -673,7 +673,7 @@ def test_backoff_is_a_power_of_retry_backoff(
     retry_backoff: float,
     waits: list[float],
 ) -> None:
-    """Retry number ``k + 1`` waits ``retry_backoff ** k`` seconds, no jitter or cap."""
+    """This function checks that retry number ``k + 1`` waits ``retry_backoff ** k`` seconds, with no jitter or cap."""
     failing(api, (503, b""), (502, b""), requests.ConnectionError("reset"))
     EntsoeClient(
         FAKE_TOKEN, max_retries=3, retry_backoff=retry_backoff
@@ -685,7 +685,7 @@ def test_backoff_is_a_power_of_retry_backoff(
 def test_retry_after_is_a_floor_not_a_cap(
     api: responses.RequestsMock, wrapkit_sleeps: list[float]
 ) -> None:
-    """The wait is the larger of the backoff and a 503's ``Retry-After``."""
+    """This function checks that the wait is the larger of the backoff and a 503's ``Retry-After``."""
     answers = [503, 503, 200]
 
     def callback(
@@ -707,7 +707,7 @@ def test_retry_after_is_a_floor_not_a_cap(
 def test_retry_settings_changed_later_apply(
     api: responses.RequestsMock, wrapkit_sleeps: list[float]
 ) -> None:
-    """``max_retries`` and ``retry_backoff`` are read for every request."""
+    """This function checks that ``max_retries`` and ``retry_backoff`` are read for every request."""
     client = EntsoeClient(FAKE_TOKEN, max_retries=0)
     client.max_retries, client.retry_backoff = 2, 3.0
     failing(api, (500, b""), (500, b""))
@@ -720,7 +720,7 @@ def test_retry_settings_changed_later_apply(
 def test_backoff_must_be_positive(
     api: responses.RequestsMock, retry_backoff: float
 ) -> None:
-    """A ``retry_backoff`` that is not positive is refused, then or later."""
+    """This function checks that a ``retry_backoff`` that is not positive is refused, then or later."""
     with pytest.raises(ValueError, match=r"^retry_backoff must be positive, got "):
         EntsoeClient(FAKE_TOKEN, retry_backoff=retry_backoff)
     client = EntsoeClient(FAKE_TOKEN)
@@ -733,7 +733,7 @@ def test_backoff_must_be_positive(
 def test_long_retry_after_on_the_last_attempt_is_not_logged(
     api: responses.RequestsMock, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """A ``Retry-After`` above 120 s with no retry left logs no WARNING either."""
+    """This function checks that a ``Retry-After`` above 120 s with no retry left logs no WARNING either."""
     answer_503(api, "600")
     with (
         caplog.at_level(logging.WARNING, logger="pyentsoe"),
@@ -748,7 +748,7 @@ def test_long_retry_after_on_the_last_attempt_is_not_logged(
 def test_long_retry_after_is_not_logged(
     api: responses.RequestsMock, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """Giving up on a ``Retry-After`` above 120 s logs no WARNING."""
+    """This function checks that giving up on a ``Retry-After`` above 120 s logs no WARNING."""
     answer_503(api, "600")
     with (
         caplog.at_level(logging.WARNING, logger="pyentsoe"),
@@ -759,7 +759,7 @@ def test_long_retry_after_is_not_logged(
 
 
 def test_certificate_errors_are_retried(api: responses.RequestsMock) -> None:
-    """A failed certificate check is a network error like any other: retried."""
+    """This function checks that a failed certificate check is retried like any other network error."""
     cause = ssl.SSLCertVerificationError("certificate verify failed")
     failing(api, requests.exceptions.SSLError(cause))
     prices = EntsoeClient(FAKE_TOKEN, max_retries=1).day_ahead_prices(
@@ -770,7 +770,7 @@ def test_certificate_errors_are_retried(api: responses.RequestsMock) -> None:
 
 
 def test_negative_retries_send_nothing(api: responses.RequestsMock) -> None:
-    """A negative ``max_retries`` raises before any request is made."""
+    """This function checks that a negative ``max_retries`` raises before any request is made."""
     with pytest.raises(EntsoeError, match=r"^ENTSO-E request failed after retries"):
         EntsoeClient(FAKE_TOKEN, max_retries=-1).day_ahead_prices(
             "FR", "2020-01-01", "2020-01-02"
@@ -781,7 +781,7 @@ def test_negative_retries_send_nothing(api: responses.RequestsMock) -> None:
 def test_answer_lines_give_status_timing_and_size(
     api: responses.RequestsMock, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """Every answer is logged once at DEBUG; a success also gives its size in bytes."""
+    """This function checks that every answer is logged once at DEBUG, a success also with its size in bytes."""
     failing(api, (503, b""))
     with caplog.at_level(logging.DEBUG, logger="pyentsoe"):
         EntsoeClient(FAKE_TOKEN).day_ahead_prices("FR", "2020-01-01", "2020-01-02")
@@ -797,7 +797,7 @@ def test_answer_lines_give_status_timing_and_size(
 
 
 def test_hosts_with_different_ports_have_their_own_budget() -> None:
-    """The throttle is shared by host and port, as the base URL gives them."""
+    """This function checks that the throttle is shared by host and port, as the base URL gives them."""
     one = EntsoeClient(FAKE_TOKEN)
     other = EntsoeClient(FAKE_TOKEN, base_url="https://web-api.tp.entsoe.eu:8443/api")
     assert one._throttle._state is not other._throttle._state
@@ -806,7 +806,7 @@ def test_hosts_with_different_ports_have_their_own_budget() -> None:
 def test_caller_session_with_requests_default_agent_gets_the_package_one(
     fake_api: list[dict[str, str]], api: responses.RequestsMock
 ) -> None:
-    """A caller's session still on ``python-requests/x.y`` sends the package's."""
+    """This function checks that a caller's session still on ``python-requests/x.y`` sends the package's."""
     session = requests.Session()
     EntsoeClient(FAKE_TOKEN, throttle=0, session=session).day_ahead_prices(
         "FR", "2020-01-01", "2020-01-02"
@@ -817,7 +817,7 @@ def test_caller_session_with_requests_default_agent_gets_the_package_one(
 
 
 def test_own_session_carries_the_user_agent() -> None:
-    """The session the client creates holds the package User-Agent itself."""
+    """This function checks that the session the client creates holds the package User-Agent itself."""
     client = EntsoeClient(FAKE_TOKEN)
     assert client.session.headers["User-Agent"] == client_module._USER_AGENT
     assert client.user_agent == client_module._USER_AGENT
