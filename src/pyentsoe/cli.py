@@ -160,7 +160,7 @@ class _Cli:
             for name, area in AREAS.items()
         )
 
-    def day_ahead_prices(  # ruff: ignore[too-many-arguments] - the client method plus --out/--tidy
+    def day_ahead_prices(  # ruff: ignore[too-many-parameters] - the client method plus --out/--tidy
         self,
         area: str,
         start: str,
@@ -213,7 +213,7 @@ class _Cli:
         prices = self._client.day_ahead_prices_spliced(str(start), str(end), tidy=tidy)
         return self._emit(prices, out)
 
-    def to_parquet(  # ruff: ignore[too-many-arguments] - mirrors day_ahead_prices
+    def to_parquet(  # ruff: ignore[too-many-parameters] - mirrors day_ahead_prices
         self,
         path: str,
         area: str,
@@ -245,7 +245,7 @@ class _Cli:
         )
         return f"Wrote {target}"
 
-    def update_csv(  # ruff: ignore[too-many-arguments] - mirrors day_ahead_prices
+    def update_csv(  # ruff: ignore[too-many-parameters] - mirrors day_ahead_prices
         self,
         path: str,
         area: str,
