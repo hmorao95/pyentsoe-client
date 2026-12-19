@@ -107,8 +107,11 @@ writes the full extract, later runs fetch the range again and upsert on the row
 key (the timestamp, plus `area` in the tidy shape). Revised prices are
 overwritten, new hours appended, and rows outside the fetched range kept. It
 returns only the new or revised rows, and leaves the file untouched when nothing
-changed. {py:meth}`~pyentsoe.EntsoeClient.new_observations` is the file-free
-version: it compares a DataFrame (or CSV path) with a fresh pull.
+changed. The update is wrapkit's `update_frame`, so the file is sorted by the
+key and has the same bytes on every run. Use the same `tidy` setting on every
+run: a file of the other shape raises `wrapkit.incremental.SchemaChangeError`.
+{py:meth}`~pyentsoe.EntsoeClient.new_observations` is the file-free version: it
+compares a DataFrame (or CSV path) with a fresh pull.
 
 ```python
 client.update_csv("pt.csv", "PT", "2024-01-01", "2026-01-01")

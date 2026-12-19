@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING  # For imports needed only by the type checker
 
 import pandas as pd  # For the expected types and values
 import pytest  # For fixtures, skips and parametrisation
+from wrapkit.incremental import SchemaChangeError  # For the shape-change error
 
 from fakes import (
     FAKE_TOKEN,  # For the dummy token
@@ -212,3 +213,16 @@ def test_update_csv_matches_offsets_in_local_time(
     changed = entsoe.update_csv(path, *args, tz="Europe/Berlin")
     assert list(changed["price"]) == [40.0]
     assert len(pd.read_csv(path)) == 4
+
+
+def test_update_csv_refuses_the_other_shape(
+    price_api: list[float], entsoe: EntsoeClient, tmp_path: Path
+) -> None:
+    """This function checks that a default-shape update of a tidy CSV raises and leaves the file as it was."""
+    path = tmp_path / "tidy.csv"
+    args = ("PT", "2020-01-01", "2020-01-02")
+    entsoe.update_csv(path, *args, tidy=True)
+    written = path.read_bytes()
+    with pytest.raises(SchemaChangeError, match="lack"):
+        entsoe.update_csv(path, *args)
+    assert path.read_bytes() == written

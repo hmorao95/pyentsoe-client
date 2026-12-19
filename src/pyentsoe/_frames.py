@@ -7,9 +7,12 @@ end, and :meth:`~pyentsoe.EntsoeClient.update_csv` and
 :func:`update_csv_file` and :func:`new_rows`. The tidy shape, polars conversion
 and file writing come from ``wrapkit``, shared with the other API wrappers.
 
-The incremental helpers stay here: the default shape's ``time`` key is
-timezone-aware, so stored and fresh rows are compared in UTC, which keeps rows
-written in local time (with changing UTC offsets) matching.
+:func:`new_rows` keeps its own comparison here: the default shape's ``time``
+key is timezone-aware, so stored and fresh rows are compared in UTC, which
+keeps rows written in local time (with changing UTC offsets) matching.
+:func:`update_csv_file` hands the update to wrapkit's ``update_frame``, which
+compares timestamp keys in UTC too and writes the file with the same bytes on
+every run.
 """
 
 from __future__ import annotations  # For postponed evaluation of annotations
@@ -20,6 +23,7 @@ from typing import TYPE_CHECKING  # For imports needed only by the type checker
 import pandas as pd  # For the frames read, compared and written
 from wrapkit.frames import as_polars as _as_polars  # For the polars conversion
 from wrapkit.frames import tidy_frame  # For the shared tidy layout
+from wrapkit.incremental import update_frame  # For updating a stored CSV in one call
 from wrapkit.io import write_frame  # For writing the Parquet file
 from wrapkit.log import package_logger  # For the package's logger
 
@@ -129,34 +133,6 @@ def _key_text(column: pd.Series, reference: pd.Series) -> pd.Series:
         return stamps.dt.strftime(_KEY_TIME_FORMAT).fillna("")
     as_object = column.astype(object)
     return as_object.where(column.notna(), "").astype(str)
-
-
-def _align(frame: pd.DataFrame, fresh: pd.DataFrame, keys: list[str]) -> pd.DataFrame:
-    """
-    This function casts ``frame``'s key columns to the types of ``fresh`` for concatenation.
-
-    Timestamp keys are parsed into ``fresh``'s dtype (same time zone); other
-    keys become strings, so stored and fresh rows collide on the same key.
-
-    Args:
-        frame (pd.DataFrame): A stored or fresh frame.
-        fresh (pd.DataFrame): The freshly fetched frame.
-        keys (list[str]): The key columns.
-
-    Returns:
-        pd.DataFrame: A copy of ``frame`` with aligned key columns.
-    """
-    out = frame.copy()
-    for key in keys:
-        reference = fresh[key]
-        if isinstance(reference.dtype, pd.DatetimeTZDtype):
-            parsed = pd.to_datetime(out[key], utc=True, errors="coerce")
-            out[key] = parsed.dt.tz_convert(reference.dtype.tz)
-        elif pd.api.types.is_datetime64_any_dtype(reference):
-            out[key] = pd.to_datetime(out[key], errors="coerce")
-        else:
-            out[key] = _key_text(out[key], reference)
-    return out
 
 
 def read_existing(
@@ -278,9 +254,13 @@ def update_csv_file(path: str | Path, fresh: pd.DataFrame) -> pd.DataFrame:
     """
     This function upserts ``fresh`` into the CSV at ``path`` and returns the changed rows.
 
-    The first run writes ``fresh`` whole. Later runs keep stored rows absent
-    from ``fresh``, overwrite revised values, append new keys, sort and rewrite
-    the file. If nothing changed the file is left untouched.
+    The update is wrapkit's ``update_frame``: the first run writes ``fresh``
+    whole; later runs keep stored rows absent from ``fresh``, overwrite revised
+    values and append new keys. Rows are sorted by the key (``date`` last) and
+    the file has the same bytes on every run; if nothing changed it is left
+    untouched. Timestamp keys are compared in UTC, so rows written in local
+    time (with changing UTC offsets) still match. A zero-byte or blank file
+    counts as no prior extract.
 
     Args:
         path (str | Path): The CSV to create or update.
@@ -288,34 +268,41 @@ def update_csv_file(path: str | Path, fresh: pd.DataFrame) -> pd.DataFrame:
 
     Returns:
         pd.DataFrame: The new and revised rows; empty if already up to date.
-    """
+
+    Raises:
+        SchemaChangeError: If the stored file has other columns than ``fresh``
+            (for example a default-shape file updated with a tidy fetch); a
+            ``ValueError``, raised by wrapkit's ``update_frame``.
+    """  # ruff: ignore[extraneous-docstring-exception] - raised by update_frame
     path = Path(path)
     fresh = fresh.reset_index(drop=True)
-    if not path.exists():
-        fresh.to_csv(path, index=False)
-        _log.info("Created %s with %d rows", path, len(fresh))
-        return fresh
-    existing = read_existing(path, fresh)
-    changed = select_new(fresh, existing)
-    if changed.empty:
-        _log.info("%s is already up to date", path)
-        return changed
+    if path.exists() and path.stat().st_size and not path.read_bytes().strip():
+        # A blank file holds no extract; wrapkit reads a zero-byte file as a
+        # first run.
+        path.write_bytes(b"")
     keys = key_columns(fresh)
+    dates = [k for k in keys if pd.api.types.is_datetime64_any_dtype(fresh[k])]
     order = [k for k in keys if k != "date"] + (["date"] if "date" in keys else [])
-    combined = (
-        pd.concat(
-            [_align(existing, fresh, keys), _align(fresh, fresh, keys)],
-            ignore_index=True,
-        )
-        .drop_duplicates(subset=keys, keep="last")
-        .sort_values(order, kind="stable")
-        .reset_index(drop=True)
-    )
-    combined.to_csv(path, index=False)
-    _log.info(
-        "Upserted %d new/revised rows into %s (%d rows total)",
-        len(changed),
+    values = _value_columns(fresh)
+    result = update_frame(
         path,
-        len(combined),
+        fresh,
+        keys,
+        order,
+        value_cols=values,
+        number_cols=values,
+        text_cols=[k for k in keys if k not in dates],
+        date_cols=dates,
     )
-    return changed
+    if result.created:
+        _log.info("Created %s with %d rows", path, result.rows)
+    elif not result.written:
+        _log.info("%s is already up to date", path)
+    else:
+        _log.info(
+            "Upserted %d new/revised rows into %s (%d rows total)",
+            len(result.changes),
+            path,
+            result.rows,
+        )
+    return result.changes
