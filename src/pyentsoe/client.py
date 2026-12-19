@@ -234,7 +234,7 @@ class EntsoeClient(BaseClient):
     # max_retries and retry_backoff can be changed after construction.
     live_retry_policy = True
 
-    def __init__(  # ruff: ignore[too-many-arguments] - networking settings are keyword-only knobs
+    def __init__(  # ruff: ignore[too-many-parameters] - networking settings are keyword-only knobs
         self,
         token: str | None = None,
         *,
@@ -717,7 +717,7 @@ class EntsoeClient(BaseClient):
         tidy: bool = ...,
         as_polars: bool = ...,
     ) -> pd.Series | pd.DataFrame | pl.DataFrame: ...
-    def day_ahead_prices(  # ruff: ignore[too-many-arguments] - output switches are keyword-only
+    def day_ahead_prices(  # ruff: ignore[too-many-parameters] - output switches are keyword-only
         self,
         area: str,
         start: str | pd.Timestamp,

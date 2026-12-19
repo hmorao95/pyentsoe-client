@@ -182,7 +182,7 @@ select = [
     "YTT",    # flake8-2020
 ]
 ignore = [
-    "multi-line-summary-first-line",   # multi-line docstring summary starts on the second line (house style)
+    "multiline-docstring-summary-on-separate-line",   # multi-line docstring summary starts on the second line (house style)
     "import-outside-top-level", # fire is imported inside main() on purpose
     "missing-trailing-comma", # conflicts with ruff-format
     "single-line-implicit-string-concatenation", # conflicts with ruff-format
@@ -190,7 +190,7 @@ ignore = [
 
 [tool.ruff.lint.per-file-ignores]
 "tests/*" = [
-    "unused-function-argument", # fake HTTP callbacks mirror the responses callback signature
+    "unused-function-parameter", # fake HTTP callbacks mirror the responses callback signature
     "assert",   # assert is how pytest checks
     "private-member-access", # tests reach into private helpers on purpose
     "magic-value-comparison",# magic values are the expected results
