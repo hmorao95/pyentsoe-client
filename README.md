@@ -1,7 +1,7 @@
-# entsoe-api
+# pyentsoe-client
 
-[![CI](https://github.com/hmorao95/entsoe-api/actions/workflows/ci.yml/badge.svg)](https://github.com/hmorao95/entsoe-api/actions/workflows/ci.yml)
-[![Docs](https://github.com/hmorao95/entsoe-api/actions/workflows/docs.yml/badge.svg)](https://github.com/hmorao95/entsoe-api/actions/workflows/docs.yml)
+[![CI](https://github.com/hmorao95/pyentsoe-client/actions/workflows/ci.yml/badge.svg)](https://github.com/hmorao95/pyentsoe-client/actions/workflows/ci.yml)
+[![Docs](https://github.com/hmorao95/pyentsoe-client/actions/workflows/docs.yml/badge.svg)](https://github.com/hmorao95/pyentsoe-client/actions/workflows/docs.yml)
 [![Python](https://img.shields.io/badge/python-3.12%2B-blue.svg)](https://www.python.org/downloads/)
 [![uv](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/uv/main/assets/badge/v0.json)](https://github.com/astral-sh/uv)
 [![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
@@ -44,15 +44,16 @@ client removes it from every error message. It is never written to disk.
 ## Installation
 
 ```bash
-git clone https://github.com/hmorao95/entsoe-api.git
-cd entsoe-api
-uv sync
+pip install pyentsoe-client      # or: uv add pyentsoe-client
 ```
 
-Or add it to another uv project:
+To work on a clone, you need [git](https://git-scm.com/downloads) and
+[uv](https://docs.astral.sh/uv/):
 
 ```bash
-uv add git+https://github.com/hmorao95/entsoe-api.git
+git clone https://github.com/hmorao95/pyentsoe-client.git
+cd pyentsoe-client
+uv sync
 ```
 
 Set your token for the session.
@@ -126,8 +127,8 @@ spliced German series), `value` is float64 and `unit` is `EUR/MWh`.
 ### Polars
 
 `as_polars=True` returns a `polars.DataFrame` (with `tidy=True` too). polars is
-an optional extra: `uv add "entsoe-api[polars] @ git+https://github.com/hmorao95/entsoe-api.git"`
-or `pip install "entsoe-api[polars]"`. Without `tidy` the polars frame has the
+an optional extra: `pip install "pyentsoe-client[polars]"`
+(or `uv add "pyentsoe-client[polars]"`). Without `tidy` the polars frame has the
 columns `time` and `price`.
 
 ### Incremental updates
@@ -182,14 +183,14 @@ share one budget, across instances and threads.
 ## Command line
 
 ```bash
-uv run pyentsoe areas
-uv run pyentsoe day-ahead-prices PT 2024-03-01 2024-04-01
-uv run pyentsoe day-ahead-prices PT 2023 2023 --out pt2023.csv  # all of 2023
-uv run pyentsoe day-ahead-prices FR 2024-01-01 2024-02-01 --tz local --out fr.csv
-uv run pyentsoe day-ahead-prices-spliced 2015-01-01 2026-01-01 --out de.json
-uv run pyentsoe day-ahead-prices PT 2024-01-01 2024-02-01 --tidy --out pt.parquet
-uv run pyentsoe to-parquet pt.parquet PT 2024-01-01 2025-01-01 --tidy
-uv run pyentsoe update-csv pt.csv PT 2024-01-01 2026-01-01
+uv run pyentsoe-client areas
+uv run pyentsoe-client day-ahead-prices PT 2024-03-01 2024-04-01
+uv run pyentsoe-client day-ahead-prices PT 2023 2023 --out pt2023.csv  # all of 2023
+uv run pyentsoe-client day-ahead-prices FR 2024-01-01 2024-02-01 --tz local --out fr.csv
+uv run pyentsoe-client day-ahead-prices-spliced 2015-01-01 2026-01-01 --out de.json
+uv run pyentsoe-client day-ahead-prices PT 2024-01-01 2024-02-01 --tidy --out pt.parquet
+uv run pyentsoe-client to-parquet pt.parquet PT 2024-01-01 2025-01-01 --tidy
+uv run pyentsoe-client update-csv pt.csv PT 2024-01-01 2026-01-01
 uv run python -m pyentsoe --help
 ```
 
@@ -220,10 +221,10 @@ On the command line, two flags work with any command (before or after it):
 
 ```bash
 # Colored log lines on stderr; stdout keeps only the command's output
-uv run pyentsoe day-ahead-prices PT 2024-03-01 2024-04-01 --log-level info
+uv run pyentsoe-client day-ahead-prices PT 2024-03-01 2024-04-01 --log-level info
 
 # Also append a full DEBUG log with timestamps (bare names go to outputs/)
-uv run pyentsoe --log-file entsoe.log day-ahead-prices-spliced 2015-01-01 2026-01-01 --out de.csv
+uv run pyentsoe-client --log-file entsoe.log day-ahead-prices-spliced 2015-01-01 2026-01-01 --out de.csv
 ```
 
 `--log-level` takes `debug`, `info`, `warning` (the default, which keeps the
@@ -236,9 +237,9 @@ kept in `--log-file`).
 A Sphinx documentation site lives under `docs/`: installation, a usage guide,
 the API reference generated from the docstrings, a glossary and the changelog.
 CI builds it on every push and pull request
-([Docs workflow](https://github.com/hmorao95/entsoe-api/actions/workflows/docs.yml),
-warnings are errors) and uploads the HTML as the `docs-html` artifact; it is not
-published online. To build it locally:
+([Docs workflow](https://github.com/hmorao95/pyentsoe-client/actions/workflows/docs.yml),
+warnings are errors) and publishes it to
+<https://hmorao95.github.io/pyentsoe-client/> from `main`. To build it locally:
 
 ```bash
 uv sync --group docs
@@ -301,7 +302,7 @@ and serve canned XML documents; they never call the API.
 
 If you use this package, please cite it (see [CITATION.cff](CITATION.cff)):
 
-> Morão, H. (2026). *entsoe-api* (version 0.3.0). https://github.com/hmorao95/entsoe-api
+> Morão, H. (2026). *pyentsoe-client* (version 0.3.0). https://github.com/hmorao95/pyentsoe-client
 
 Please also credit the data source: "ENTSO-E Transparency Platform".
 
@@ -313,21 +314,33 @@ Data: ENTSO-E Transparency Platform (https://transparency.entsoe.eu/), under
 its General Terms and Conditions of Use. The platform's
 [legal terms page](https://transparencyplatform.zendesk.com/hc/en-us/articles/40921911218961-Legal-Terms-and-Conditions)
 holds the current terms and the List of Data Available for Free Reuse. The
-version read here is the one on entsoe.eu, approved on 8 November 2018 (read
-5 December 2026). Its clause 5 says:
+version read here was approved on 29 March 2023 and applies from 1 November
+2023; the list was last modified on 18 October 2023 (both read 19 December
+2026). ENTSO-E may revise the terms at any time, and continued use means
+accepting the revision (clause 5.11). They say:
 
-- Name the ENTSO-E Transparency Platform as the source of the data. Do not
-  use the ENTSO-E name in a way that suggests sponsorship or endorsement.
-- The data may be under the copyright of the Primary Owner of Data, the body
-  that submits them (for day-ahead prices, the power exchanges). Reuse that
-  could prejudice that right needs the owner's prior agreement.
-- ENTSO-E publishes a list of data that may be reused freely without that
-  agreement. Check it before each reuse.
+- Use the data in good faith, name the ENTSO-E Transparency Platform as the
+  source, and do not use the ENTSO-E name in a way that suggests sponsorship
+  or endorsement (clause 3.1).
+- ENTSO-E owns the platform, its database and its compilations; the data
+  itself may be under the copyright of the Primary Owner of Data, the body
+  that submits it (for day-ahead prices, the power exchanges) (clause 5.1).
+  Reuse that could prejudice that right needs the owner's prior agreement
+  (clause 3.1).
+- The data on the free reuse list is open under CC BY 4.0 (clause 2.5): it
+  may be copied, redistributed and adapted with credit and without the
+  owner's agreement. Check the list before each reuse (clause 3.1).
+- The web pages are designed for human access, not robots; for automated
+  tools ENTSO-E offers a machine-to-machine interface, and it may add
+  technical limits to protect the platform (clause 3.3). Use that damages its normal operation or gets around its
+  security is prohibited (clause 5.3), and ENTSO-E may suspend access for a
+  breach that disturbs it (clause 5.7).
 
-Day-ahead prices (Transparency Regulation art. 12.1.d) are the only data this
-package downloads. Redistribute them only if they are on the free reuse list
-or the power exchange agrees; otherwise do not commit or share downloaded
-prices.
+This package uses the REST API with your own token, paced by a request limit
+(see [Request limits](#request-limits)), and keeps no copy of the answers on
+disk. Day-ahead prices (Transparency Regulation art. 12.1.d) are the only
+data it downloads, and they are not on the October 2023 free reuse list:
+share or commit downloaded prices only with the power exchange's agreement.
 
 The test suite uses made-up XML documents, not ENTSO-E data.
 

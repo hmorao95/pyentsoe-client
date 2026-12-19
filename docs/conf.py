@@ -1,15 +1,15 @@
-"""This module configures Sphinx for the entsoe-api documentation site."""
+"""This module configures Sphinx for the pyentsoe-client documentation site."""
 
 from __future__ import annotations  # For postponed evaluation of annotations
 
 from importlib import metadata  # For reading the installed package version
 
-project = "entsoe-api"
+project = "pyentsoe-client"
 author = "Hugo Morão"
 copyright = "2026, Hugo Morão"  # noqa: A001 - Sphinx requires this global name
 
 try:
-    release = metadata.version("entsoe-api")
+    release = metadata.version("pyentsoe-client")
 except metadata.PackageNotFoundError:  # pragma: no cover - not installed
     release = "0.0.0"
 version = release
@@ -38,8 +38,8 @@ intersphinx_mapping = {
 }
 
 html_theme = "pydata_sphinx_theme"
-html_title = "entsoe-api"
+html_title = "pyentsoe-client"
 html_theme_options = {
-    "github_url": "https://github.com/hmorao95/entsoe-api",
+    "github_url": "https://github.com/hmorao95/pyentsoe-client",
     "navigation_with_keys": True,
 }

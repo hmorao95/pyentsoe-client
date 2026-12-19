@@ -289,7 +289,7 @@ def main() -> None:
     """
     run(
         _Cli,
-        name="pyentsoe",
+        name="pyentsoe-client",
         logger=_log,
         expected=(EntsoeError, KeyError, ValueError),
         bool_flags=("tidy",),

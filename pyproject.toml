@@ -1,5 +1,5 @@
 [project]
-name = "entsoe-api"
+name = "pyentsoe-client"
 version = "0.3.0"
 description = "Python client for the ENTSO-E Transparency Platform API: day-ahead electricity prices by European bidding zone as pandas series."
 readme = "README.md"
@@ -23,15 +23,15 @@ dependencies = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/hmorao95/entsoe-api"
-Repository = "https://github.com/hmorao95/entsoe-api"
-Issues = "https://github.com/hmorao95/entsoe-api/issues"
+Homepage = "https://github.com/hmorao95/pyentsoe-client"
+Repository = "https://github.com/hmorao95/pyentsoe-client"
+Issues = "https://github.com/hmorao95/pyentsoe-client/issues"
 "Data source" = "https://transparency.entsoe.eu/"
 
 [project.scripts]
 # cli(), not main() directly: the console-script wrapper passes the entry
 # point's return value to sys.exit; cli() returns None and sets UTF-8 pipes.
-pyentsoe = "pyentsoe.cli:cli"
+pyentsoe-client = "pyentsoe.cli:cli"
 
 [project.optional-dependencies]
 polars = [

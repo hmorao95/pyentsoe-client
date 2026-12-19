@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-19
+
+The first release on PyPI (`pip install pyentsoe-client`).
+
 ### Removed
 
 - **Breaking:** the on-disk response cache is gone. `EntsoeClient` no longer
@@ -21,6 +25,17 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ### Changed
 
+- The repository and the distribution are renamed from `entsoe-api` to
+  `pyentsoe-client`, as the PyPI name `entsoe-client` is taken. The console
+  script is `pyentsoe-client` (was `pyentsoe`), as in the other wrappers; the
+  import name `pyentsoe` is unchanged. The User-Agent names `pyentsoe-client`.
+- The docs are published to <https://hmorao95.github.io/pyentsoe-client/>
+  from `main`, instead of only being built in CI.
+- "Data and terms" follows ENTSO-E's current terms (approved 29 March 2023,
+  applicable from 1 November 2023) and the October 2023 free reuse list,
+  instead of the 2018 terms: the CC BY 4.0 open data (clause 2.5), the use of
+  automated tools (clause 3.3) and the clause numbers they now carry.
+  Day-ahead prices are still not on the list.
 - Every import carries a comment on what the module uses it for, and every
   docstring summary starts with "This module", "This class", "This method" or
   "This function".
@@ -287,7 +302,7 @@ and this project adheres to [Semantic Versioning](https://semver.org).
   - `EntsoeClient(session=...)` takes a pre-configured `requests.Session`
     (proxies, adapters, pooling), used exactly as passed. Otherwise the client
     creates one that sends `User-Agent: entsoe-api
-    (+https://github.com/hmorao95/entsoe-api)`; before, urllib's default
+    (+https://github.com/hmorao95/pyentsoe-client)`; before, urllib's default
     `Python-urllib/3.x` was sent.
   - Retries now cover `requests` connection errors, timeouts (including read
     timeouts) and truncated bodies; any other `requests` failure is an
@@ -307,10 +322,11 @@ and this project adheres to [Semantic Versioning](https://semver.org).
   This applies to every method that takes `start`/`end`, including the spliced
   German series, the file writers and the CLI.
 
-[Unreleased]: https://github.com/hmorao95/entsoe-api/compare/v0.2.4...HEAD
-[0.2.4]: https://github.com/hmorao95/entsoe-api/compare/v0.2.3...v0.2.4
-[0.2.3]: https://github.com/hmorao95/entsoe-api/compare/v0.2.2...v0.2.3
-[0.2.2]: https://github.com/hmorao95/entsoe-api/compare/v0.2.1...v0.2.2
-[0.2.1]: https://github.com/hmorao95/entsoe-api/compare/v0.2.0...v0.2.1
-[0.2.0]: https://github.com/hmorao95/entsoe-api/compare/v0.1.0...v0.2.0
-[0.1.0]: https://github.com/hmorao95/entsoe-api/releases/tag/v0.1.0
+[Unreleased]: https://github.com/hmorao95/pyentsoe-client/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/hmorao95/pyentsoe-client/compare/v0.2.4...v0.3.0
+[0.2.4]: https://github.com/hmorao95/pyentsoe-client/compare/v0.2.3...v0.2.4
+[0.2.3]: https://github.com/hmorao95/pyentsoe-client/compare/v0.2.2...v0.2.3
+[0.2.2]: https://github.com/hmorao95/pyentsoe-client/compare/v0.2.1...v0.2.2
+[0.2.1]: https://github.com/hmorao95/pyentsoe-client/compare/v0.2.0...v0.2.1
+[0.2.0]: https://github.com/hmorao95/pyentsoe-client/compare/v0.1.0...v0.2.0
+[0.1.0]: https://github.com/hmorao95/pyentsoe-client/releases/tag/v0.1.0
