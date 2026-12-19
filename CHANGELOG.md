@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+### Changed
+
+- Require wrapkit 0.10 (`wrapkit>=0.10,<0.11`). Every answer the client
+  receives is now recorded with its time and hashes, and the client can record
+  and replay snapshots of the raw answers. Files written through
+  `wrapkit.io.write_frame` are now the same bytes on every run and operating
+  system (CSV with `\n` line endings).
+
 ## [0.3.0] - 2026-12-19
 
 The first release on PyPI (`pip install pyentsoe-client`).
