@@ -31,6 +31,11 @@ The first release on PyPI (`pip install pyentsoe-client`).
   import name `pyentsoe` is unchanged. The User-Agent names `pyentsoe-client`.
 - The docs are published to <https://hmorao95.github.io/pyentsoe-client/>
   from `main`, instead of only being built in CI.
+- "Data and terms" follows ENTSO-E's current terms (approved 29 March 2023,
+  applicable from 1 November 2023) and the October 2023 free reuse list,
+  instead of the 2018 terms: the CC BY 4.0 open data (clause 2.5), the use of
+  automated tools (clause 3.3) and the clause numbers they now carry.
+  Day-ahead prices are still not on the list.
 - Every import carries a comment on what the module uses it for, and every
   docstring summary starts with "This module", "This class", "This method" or
   "This function".

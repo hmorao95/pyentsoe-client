@@ -315,21 +315,33 @@ Data: ENTSO-E Transparency Platform (https://transparency.entsoe.eu/), under
 its General Terms and Conditions of Use. The platform's
 [legal terms page](https://transparencyplatform.zendesk.com/hc/en-us/articles/40921911218961-Legal-Terms-and-Conditions)
 holds the current terms and the List of Data Available for Free Reuse. The
-version read here is the one on entsoe.eu, approved on 8 November 2018 (read
-5 December 2026). Its clause 5 says:
+version read here was approved on 29 March 2023 and applies from 1 November
+2023; the list was last modified on 18 October 2023 (both read 19 December
+2026). ENTSO-E may revise the terms at any time, and continued use means
+accepting the revision (clause 5.11). They say:
 
-- Name the ENTSO-E Transparency Platform as the source of the data. Do not
-  use the ENTSO-E name in a way that suggests sponsorship or endorsement.
-- The data may be under the copyright of the Primary Owner of Data, the body
-  that submits them (for day-ahead prices, the power exchanges). Reuse that
-  could prejudice that right needs the owner's prior agreement.
-- ENTSO-E publishes a list of data that may be reused freely without that
-  agreement. Check it before each reuse.
+- Use the data in good faith, name the ENTSO-E Transparency Platform as the
+  source, and do not use the ENTSO-E name in a way that suggests sponsorship
+  or endorsement (clause 3.1).
+- ENTSO-E owns the platform, its database and its compilations; the data
+  itself may be under the copyright of the Primary Owner of Data, the body
+  that submits it (for day-ahead prices, the power exchanges) (clause 5.1).
+  Reuse that could prejudice that right needs the owner's prior agreement
+  (clause 3.1).
+- The data on the free reuse list is open under CC BY 4.0 (clause 2.5): it
+  may be copied, redistributed and adapted with credit and without the
+  owner's agreement. Check the list before each reuse (clause 3.1).
+- The web pages are designed for human access, not robots; for automated
+  tools ENTSO-E offers a machine-to-machine interface, and it may add
+  technical limits to protect the platform (clause 3.3). Use that damages its normal operation or gets around its
+  security is prohibited (clause 5.3), and ENTSO-E may suspend access for a
+  breach that disturbs it (clause 5.7).
 
-Day-ahead prices (Transparency Regulation art. 12.1.d) are the only data this
-package downloads. Redistribute them only if they are on the free reuse list
-or the power exchange agrees; otherwise do not commit or share downloaded
-prices.
+This package uses the REST API with your own token, paced by a request limit
+(see [Request limits](#request-limits)), and keeps no copy of the answers on
+disk. Day-ahead prices (Transparency Regulation art. 12.1.d) are the only
+data it downloads, and they are not on the October 2023 free reuse list:
+share or commit downloaded prices only with the power exchange's agreement.
 
 The test suite uses made-up XML documents, not ENTSO-E data.
 
