@@ -1,6 +1,6 @@
 cff-version: 1.2.0
 message: "If you use this software, please cite it using these metadata."
-title: "entsoe-api"
+title: "pyentsoe-client"
 abstract: >-
   A small Python client for the ENTSO-E Transparency Platform API that returns
   European day-ahead electricity prices by bidding zone as pandas series. It
@@ -13,10 +13,10 @@ authors:
     given-names: "Hugo"
     email: "132693995+hmorao95@users.noreply.github.com"
 version: "0.3.0"
-date-released: "2026-12-01"
+date-released: "2026-12-19"
 license: MIT
-repository-code: "https://github.com/hmorao95/entsoe-api"
-url: "https://github.com/hmorao95/entsoe-api"
+repository-code: "https://github.com/hmorao95/pyentsoe-client"
+url: "https://github.com/hmorao95/pyentsoe-client"
 keywords:
   - entsoe
   - electricity

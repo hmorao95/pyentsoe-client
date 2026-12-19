@@ -1,4 +1,4 @@
-# entsoe-api
+# pyentsoe-client
 
 A small Python client for the
 [ENTSO-E Transparency Platform](https://transparency.entsoe.eu/) API that

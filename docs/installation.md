@@ -2,20 +2,17 @@
 
 Requires Python 3.12 or newer.
 
-The package is not on PyPI yet, so install it from GitHub. To work on a clone
-you need [git](https://git-scm.com/downloads) and
+```bash
+pip install pyentsoe-client      # or: uv add pyentsoe-client
+```
+
+To work on a clone, you need [git](https://git-scm.com/downloads) and
 [uv](https://docs.astral.sh/uv/):
 
 ```bash
-git clone https://github.com/hmorao95/entsoe-api.git
-cd entsoe-api
+git clone https://github.com/hmorao95/pyentsoe-client.git
+cd pyentsoe-client
 uv sync
-```
-
-Or add it to another uv project:
-
-```bash
-uv add git+https://github.com/hmorao95/entsoe-api.git
 ```
 
 ## Optional extras
@@ -23,7 +20,7 @@ uv add git+https://github.com/hmorao95/entsoe-api.git
 `polars` adds polars output (`as_polars=True`):
 
 ```bash
-uv add "entsoe-api[polars] @ git+https://github.com/hmorao95/entsoe-api.git"
+pip install "pyentsoe-client[polars]"      # or: uv add "pyentsoe-client[polars]"
 ```
 
 ## API token

@@ -5,7 +5,7 @@ may find it useful too.
 
 ## What this is
 
-`entsoe-api` (import name `pyentsoe`) is a small, typed Python client for the
+`pyentsoe-client` (import name `pyentsoe`) is a small, typed Python client for the
 ENTSO-E Transparency Platform REST API (`https://web-api.tp.entsoe.eu/api`).
 It authenticates with a personal token and returns European day-ahead
 electricity prices by bidding zone as pandas series: yearly request chunks, XML
@@ -53,7 +53,7 @@ uv sync
 Run anything through `uv run` (the console script lives in `.venv`):
 
 ```bash
-uv run pyentsoe areas
+uv run pyentsoe-client areas
 uv run python -m pyentsoe --help
 ```
 

@@ -31,7 +31,7 @@ if TYPE_CHECKING:
 _log = package_logger("pyentsoe")
 
 #: Distribution name, quoted in the missing-polars hint.
-_DIST = "entsoe-api"
+_DIST = "pyentsoe-client"
 
 #: Columns that hold measured values; every other column (bar ``unit``) is part
 #: of a row's key in :func:`key_columns`.

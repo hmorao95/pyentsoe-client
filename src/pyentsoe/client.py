@@ -116,7 +116,7 @@ _RETRY_POLICY = RetryPolicy(
 
 # Carried by every session the client creates, and sent in place of requests'
 # default on a caller's session; a User-Agent of the caller's own is kept.
-_USER_AGENT = "entsoe-api (+https://github.com/hmorao95/entsoe-api)"
+_USER_AGENT = "pyentsoe-client (+https://github.com/hmorao95/pyentsoe-client)"
 
 #: Unit of day-ahead prices (document type A44), used in the tidy shape.
 PRICE_UNIT = "EUR/MWh"
@@ -215,8 +215,8 @@ class EntsoeClient(BaseClient):
     :class:`requests.Session`, created by the client or passed in.
     """
 
-    distribution = "entsoe-api"
-    project_url = "https://github.com/hmorao95/entsoe-api"
+    distribution = "pyentsoe-client"
+    project_url = "https://github.com/hmorao95/pyentsoe-client"
     default_base_url = DEFAULT_BASE_URL
     default_timeout = 120.0
     rate_limit = RATE_LIMIT
@@ -318,7 +318,7 @@ class EntsoeClient(BaseClient):
     @override
     def _user_agent(self) -> str:
         """
-        This method returns the package's User-Agent, ``entsoe-api (+<project URL>)``.
+        This method returns the package's User-Agent, ``pyentsoe-client (+<project URL>)``.
 
         Returns:
             str: The User-Agent sent unless a caller's session has its own.

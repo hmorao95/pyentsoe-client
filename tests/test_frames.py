@@ -97,7 +97,7 @@ def test_as_polars_without_polars(
 ) -> None:
     """This function checks that a missing polars install raises an ImportError naming the extra."""
     monkeypatch.setitem(sys.modules, "polars", None)
-    with pytest.raises(ImportError, match=r'pip install "entsoe-api\[polars\]"'):
+    with pytest.raises(ImportError, match=r'pip install "pyentsoe-client\[polars\]"'):
         entsoe.day_ahead_prices("PT", "2020-01-01", "2020-01-02", as_polars=True)
 
 

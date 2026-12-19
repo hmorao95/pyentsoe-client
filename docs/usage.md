@@ -96,8 +96,8 @@ spliced German series), `value` is float64 and `unit` is `EUR/MWh`.
 ## Polars
 
 `as_polars=True` returns a `polars.DataFrame` (with `tidy=True` too). polars is
-an optional extra: `uv add "entsoe-api[polars] @ git+https://github.com/hmorao95/entsoe-api.git"`
-or `pip install "entsoe-api[polars]"`. Without `tidy` the polars frame has the
+an optional extra: `pip install "pyentsoe-client[polars]"`
+(or `uv add "pyentsoe-client[polars]"`). Without `tidy` the polars frame has the
 columns `time` and `price`.
 
 ## Incremental updates
@@ -129,13 +129,13 @@ client.to_parquet("pt_tidy.parquet", "PT", "2024-01-01", "2025-01-01", tidy=True
 ## Command line
 
 ```bash
-uv run pyentsoe areas
-uv run pyentsoe day-ahead-prices PT 2024-03-01 2024-04-01
-uv run pyentsoe day-ahead-prices FR 2024-01-01 2024-02-01 --tz local --out fr.csv
-uv run pyentsoe day-ahead-prices-spliced 2015-01-01 2026-01-01 --out de.json
-uv run pyentsoe day-ahead-prices PT 2024-01-01 2024-02-01 --tidy --out pt.parquet
-uv run pyentsoe to-parquet pt.parquet PT 2024-01-01 2025-01-01 --tidy
-uv run pyentsoe update-csv pt.csv PT 2024-01-01 2026-01-01
+uv run pyentsoe-client areas
+uv run pyentsoe-client day-ahead-prices PT 2024-03-01 2024-04-01
+uv run pyentsoe-client day-ahead-prices FR 2024-01-01 2024-02-01 --tz local --out fr.csv
+uv run pyentsoe-client day-ahead-prices-spliced 2015-01-01 2026-01-01 --out de.json
+uv run pyentsoe-client day-ahead-prices PT 2024-01-01 2024-02-01 --tidy --out pt.parquet
+uv run pyentsoe-client to-parquet pt.parquet PT 2024-01-01 2025-01-01 --tidy
+uv run pyentsoe-client update-csv pt.csv PT 2024-01-01 2026-01-01
 uv run python -m pyentsoe --help
 ```
 
@@ -165,10 +165,10 @@ On the command line, two flags work with any command (before or after it):
 
 ```bash
 # Colored log lines on stderr; stdout keeps only the command's output
-uv run pyentsoe day-ahead-prices PT 2024-03-01 2024-04-01 --log-level info
+uv run pyentsoe-client day-ahead-prices PT 2024-03-01 2024-04-01 --log-level info
 
 # Also append a full DEBUG log with timestamps (bare names go to outputs/)
-uv run pyentsoe --log-file entsoe.log day-ahead-prices-spliced 2015-01-01 2026-01-01 --out de.csv
+uv run pyentsoe-client --log-file entsoe.log day-ahead-prices-spliced 2015-01-01 2026-01-01 --out de.csv
 ```
 
 `--log-level` takes `debug`, `info`, `warning` (the default, which keeps the

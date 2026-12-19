@@ -201,7 +201,7 @@ def test_default_session_sends_package_user_agent(
     client.day_ahead_prices("FR", "2020-01-01", "2020-01-02")
     sent = api.calls[0].request.headers["User-Agent"]
     assert sent == client_module._USER_AGENT
-    assert sent.startswith("entsoe-api")
+    assert sent.startswith("pyentsoe-client")
 
 
 def test_caller_session_is_used_as_passed(
