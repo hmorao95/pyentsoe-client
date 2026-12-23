@@ -17,7 +17,10 @@ from pyentsoe import (
     NoMatchingDataError,  # For the no-data error
     parse_prices,  # For the parser under test
 )
-from pyentsoe.parse import resolution_to_offset  # For the resolution parser under test
+from pyentsoe.parse import (
+    parse_price_table,  # For the prices with their currency
+    resolution_to_offset,  # For the resolution parser under test
+)
 
 
 # -- parsing ---------------------------------------------------------------
@@ -37,6 +40,28 @@ def test_hourly_prices_parse_to_utc_series() -> None:
     assert list(prices) == [10, 20, 30, 40]
     assert prices.index[0] == pd.Timestamp("2023-01-01T23:00Z")
     assert str(pd.DatetimeIndex(prices.index).tz) == "UTC"
+
+
+def test_prices_in_another_currency_warn_and_are_not_converted() -> None:
+    """This function checks that a non-euro document warns with its currency, and a euro one does not."""
+    hour = period("2021-06-01T00:00Z", "2021-06-01T01:00Z", "PT60M", [(1, 195.58)])
+    with pytest.warns(UserWarning, match="prices are in BGN, not only EUR"):
+        assert list(parse_prices(document(time_series(hour, currency="BGN")))) == [
+            195.58
+        ]
+    # pytest turns any warning into an error, so these two must not warn.
+    assert list(parse_prices(document(time_series(hour, currency="EUR")))) == [195.58]
+    assert list(parse_prices(document(time_series(hour)))) == [195.58]
+
+
+def test_currency_follows_the_series_that_supplies_the_price() -> None:
+    """This function checks that where series overlap, a row has the currency of the price that is kept."""
+    span = ("2021-06-01T00:00Z", "2021-06-01T01:00Z")
+    hourly = time_series(period(*span, "PT60M", [(1, 200)]), currency="BGN")
+    quarters = time_series(period(*span, "PT15M", [(1, 100)]), currency="EUR")
+    table = parse_price_table(document(hourly, quarters))
+    assert list(table["price"]) == [100] * 4
+    assert list(table["currency"]) == ["EUR"] * 4
 
 
 def test_a03_curve_fills_omitted_points_forward() -> None:

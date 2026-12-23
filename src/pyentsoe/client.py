@@ -57,7 +57,8 @@ from pyentsoe.exceptions import (
     NoMatchingDataError,  # For chunks with no data
 )
 from pyentsoe.parse import (
-    parse_prices,  # For parsing each chunk's XML
+    parse_price_table,  # For parsing each chunk's XML
+    plain_prices,  # For the prices without their currency
     raise_for_acknowledgement,  # For the error in an HTTP error body
 )
 
@@ -117,9 +118,6 @@ _RETRY_POLICY = RetryPolicy(
 # Carried by every session the client creates, and sent in place of requests'
 # default on a caller's session; a User-Agent of the caller's own is kept.
 _USER_AGENT = "pyentsoe-client (+https://github.com/hmorao95/pyentsoe-client)"
-
-#: Unit of day-ahead prices (document type A44), used in the tidy shape.
-PRICE_UNIT = "EUR/MWh"
 
 #: Pseudo-area selecting :meth:`EntsoeClient.day_ahead_prices_spliced` in the
 #: file writers and incremental updates.
@@ -552,9 +550,9 @@ class EntsoeClient(BaseClient):
         end: str | pd.Timestamp,
         *,
         tz: str | None = None,
-    ) -> pd.Series:
+    ) -> pd.DataFrame:
         """
-        This method returns day-ahead prices (EUR/MWh) for one bidding zone over [start, end).
+        This method returns day-ahead prices and their currency for one bidding zone over [start, end).
 
         Long ranges are split into yearly calls. Resolution follows the market:
         hourly until the 2025 switch to 15-minute products, 15-minute after.
@@ -569,7 +567,8 @@ class EntsoeClient(BaseClient):
                 ``"local"`` uses the zone's own time.
 
         Returns:
-            pd.Series: Prices named ``price`` with a ``time`` index.
+            pd.DataFrame: The columns ``price`` and ``currency`` with a
+            ``time`` index.
 
         Raises:
             ValueError: If ``end`` is not after ``start``.
@@ -583,7 +582,7 @@ class EntsoeClient(BaseClient):
         if hi <= lo:
             msg = "end must be after start"
             raise ValueError(msg)
-        parts: list[pd.Series] = []
+        parts: list[pd.DataFrame] = []
         chunks = year_chunks(lo, hi)
         for number, (chunk_lo, chunk_hi) in enumerate(chunks, start=1):
             params = {
@@ -594,7 +593,7 @@ class EntsoeClient(BaseClient):
                 "periodEnd": _api_time(chunk_hi),
             }
             try:
-                part = parse_prices(self.raw(params))
+                part = parse_price_table(self.raw(params))
             except NoMatchingDataError:
                 _log.debug(
                     "%s: chunk %d of %d (%s to %s), no data",
@@ -618,7 +617,7 @@ class EntsoeClient(BaseClient):
         if not parts:
             msg = f"No day-ahead prices for {area} in [{lo}, {hi})."
             raise NoMatchingDataError(msg)
-        prices: pd.Series = pd.concat(parts).sort_index()
+        prices: pd.DataFrame = pd.concat(parts).sort_index()
         prices = prices[~prices.index.duplicated(keep="first")]
         prices = prices[(prices.index >= lo) & (prices.index < hi)]
         _log.info(
@@ -634,9 +633,9 @@ class EntsoeClient(BaseClient):
 
     def _prices_spliced(
         self, start: str | pd.Timestamp, end: str | pd.Timestamp
-    ) -> pd.Series:
+    ) -> pd.DataFrame:
         """
-        This method returns German day-ahead prices across the 2018 zone split.
+        This method returns German day-ahead prices and their currency across the 2018 zone split.
 
         Uses DE-AT-LU before 2018-10-01 and DE-LU after, so a 2015 to 2025 panel
         has one German series. The ``source`` attribute records the split date.
@@ -647,16 +646,17 @@ class EntsoeClient(BaseClient):
                 timestamp; a year, quarter or month covers that whole period.
 
         Returns:
-            pd.Series: Prices named ``price`` with a UTC ``time`` index.
+            pd.DataFrame: The columns ``price`` and ``currency`` with a UTC
+            ``time`` index.
         """
         split = _utc(DE_LU_SPLIT)
         lo, hi = _utc(start), _end_utc(end)
-        parts: list[pd.Series] = []
+        parts: list[pd.DataFrame] = []
         if lo < split:
             parts.append(self._prices("DE_AT_LU", lo, min(hi, split)))
         if hi > split:
             parts.append(self._prices("DE_LU", max(lo, split), hi))
-        prices: pd.Series = pd.concat(parts).sort_index()
+        prices: pd.DataFrame = pd.concat(parts).sort_index()
         prices.attrs["area"] = "DE_LU"
         prices.attrs["source"] = f"DE_AT_LU before {DE_LU_SPLIT}, DE_LU after"
         return prices
@@ -728,15 +728,20 @@ class EntsoeClient(BaseClient):
         as_polars: bool = False,
     ) -> pd.Series | pd.DataFrame | pl.DataFrame:
         """
-        This method returns day-ahead prices (EUR/MWh) for one bidding zone over [start, end).
+        This method returns day-ahead prices for one bidding zone over [start, end).
 
         Long ranges are split into yearly calls. Resolution follows the market:
         hourly until the 2025 switch to 15-minute products, 15-minute after.
         Chunks with no data are skipped.
 
+        Prices are per MWh in the currency ENTSO-E published them in: EUR for
+        most zones, the zone's own currency for some zones and years. They are
+        never converted. The plain series carries no unit, so a
+        ``UserWarning`` names the currency when it is not EUR.
+
         With ``tidy=True`` the result is a long DataFrame with exactly the
-        columns ``date``, ``area``, ``value`` and ``unit`` (``"EUR/MWh"``),
-        the shape shared by the other API wrappers. ``date`` is the start of
+        columns ``date``, ``area``, ``value`` and ``unit`` (``"EUR/MWh"``, or
+        another currency per MWh, row by row), the shape shared by the other API wrappers. ``date`` is the start of
         each delivery period in **UTC, tz-naive**: the tz-aware index is
         converted to UTC and the zone dropped (``tz`` is ignored in that
         shape). ``area`` is the zone name (or EIC code) passed in.
@@ -966,26 +971,27 @@ class EntsoeClient(BaseClient):
         return update_csv_file(path, self._frame(area, start, end, **kwargs))
 
 
-def _series_frame(prices: pd.Series) -> pd.DataFrame:
+def _series_frame(prices: pd.DataFrame) -> pd.DataFrame:
     """
-    This function turns a price series into a ``time``/``price`` DataFrame.
+    This function turns fetched prices into a ``time``/``price`` DataFrame.
 
     Args:
-        prices (pd.Series): Prices with a ``time`` index.
+        prices (pd.DataFrame): The columns ``price`` and ``currency`` with a
+            ``time`` index.
 
     Returns:
         pd.DataFrame: The index as a ``time`` column, then ``price``.
     """
-    return prices.rename("price").rename_axis("time").reset_index()
+    return plain_prices(prices).rename_axis("time").reset_index()
 
 
-def _to_tidy(prices: pd.Series) -> pd.DataFrame:
+def _to_tidy(prices: pd.DataFrame) -> pd.DataFrame:
     """
-    This function reshapes a price series into the tidy long format.
+    This function reshapes fetched prices into the tidy long format.
 
     Args:
-        prices (pd.Series): Prices with a tz-aware ``time`` index and the zone
-            in ``attrs["area"]``.
+        prices (pd.DataFrame): The columns ``price`` and ``currency`` with a
+            tz-aware ``time`` index and the zone in ``attrs["area"]``.
 
     Returns:
         pd.DataFrame: ``date`` (UTC, tz-naive), ``area``, ``value``, ``unit``.
@@ -996,21 +1002,22 @@ def _to_tidy(prices: pd.Series) -> pd.DataFrame:
         {
             "date": stamps,
             "area": str(prices.attrs.get("area", "")),
-            "value": prices.to_numpy(),
-            "unit": PRICE_UNIT,
+            "value": prices["price"].to_numpy(),
+            "unit": (prices["currency"] + "/MWh").to_numpy(),
         }
     )
     return finish_tidy(frame, ["area"])
 
 
 def _shape(
-    prices: pd.Series, *, tidy: bool, as_polars: bool
+    prices: pd.DataFrame, *, tidy: bool, as_polars: bool
 ) -> pd.Series | pd.DataFrame | pl.DataFrame:
     """
-    This function applies the opt-in ``tidy`` and ``as_polars`` switches to a price series.
+    This function applies the opt-in ``tidy`` and ``as_polars`` switches to fetched prices.
 
     Args:
-        prices (pd.Series): The fetched prices.
+        prices (pd.DataFrame): The columns ``price`` and ``currency`` with a
+            ``time`` index.
         tidy (bool): Reshape into the tidy long DataFrame.
         as_polars (bool): Convert the result to polars.
 
@@ -1020,4 +1027,4 @@ def _shape(
     frame = _to_tidy(prices) if tidy else None
     if as_polars:
         return as_polars_frame(frame if frame is not None else _series_frame(prices))
-    return frame if frame is not None else prices
+    return frame if frame is not None else plain_prices(prices)

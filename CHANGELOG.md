@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+### Fixed
+
+- Prices that ENTSO-E publishes in another currency (for example Bulgaria in
+  BGN in earlier years) were labelled `EUR/MWh`. The client now reads the
+  currency from each time series of the answer. In the tidy shape `unit` says
+  `BGN/MWh`, row by row, since one range can hold two currencies. The plain
+  series, `parse_prices` and the `time`/`price` files have no unit, so a
+  `UserWarning` names the currency when it is not EUR. The numbers themselves
+  are unchanged: nothing is converted.
+  **Stored tidy files** of zones published in another currency keep the wrong
+  unit, because `update_csv` rewrites a row only when its price changes: delete
+  them and fetch them again.
+
 ### Changed
 
 - `update_csv` runs on wrapkit's shared update, `update_frame`, instead of this

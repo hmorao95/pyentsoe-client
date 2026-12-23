@@ -3,7 +3,7 @@
 ## Day-ahead prices
 
 {py:meth}`~pyentsoe.EntsoeClient.day_ahead_prices` returns a zone's day-ahead
-prices in EUR/MWh as a pandas series with a UTC index;
+prices (EUR/MWh for most zones) as a pandas series with a UTC index;
 {py:meth}`~pyentsoe.EntsoeClient.day_ahead_prices_spliced` joins the German
 zones across the 2018 bidding-zone split.
 
@@ -24,6 +24,12 @@ de = client.day_ahead_prices_spliced("2015-01-01", "2026-01-01")
 # Monthly means.
 pt_monthly = pt.resample("MS").mean()
 ```
+
+Prices are per MWh in the currency ENTSO-E published them in. That is EUR for
+most zones, but some zones were published in their own currency for some years,
+such as Bulgaria in BGN. The client does not convert them. The plain series (and
+the `time`/`price` files) carries no unit, so a `UserWarning` names the currency
+when it is not EUR; `tidy=True` gives the unit of each row.
 
 Area names follow `entsoe-py` (`"DE_LU"`, `"IT_NORD"`, `"IE_SEM"` and so on); see
 {py:data}`pyentsoe.AREAS` and {py:func}`pyentsoe.lookup`. A raw 16-character
@@ -91,7 +97,8 @@ tidy = client.day_ahead_prices("PT", "2024-01-01", "2024-02-01", tidy=True)
 `date` is the start of each delivery period in **UTC, without a time zone**
 (the tz-aware index is converted to UTC and the zone dropped; `tz` is ignored in
 this shape). `area` is the zone name or EIC code you passed (`DE_LU` for the
-spliced German series), `value` is float64 and `unit` is `EUR/MWh`.
+spliced German series), `value` is float64 and `unit` is `EUR/MWh`, or another
+currency per MWh for prices published in it (`BGN/MWh`).
 
 ## Polars
 

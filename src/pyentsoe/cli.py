@@ -171,7 +171,11 @@ class _Cli:
         tidy: bool = False,
     ) -> str:
         """
-        This method fetches day-ahead prices (EUR/MWh) for one bidding zone over [start, end).
+        This method fetches day-ahead prices for one bidding zone over [start, end).
+
+        Prices are in EUR/MWh for most zones. For the few zones and years
+        published in another currency, a warning on stderr names it, and
+        ``--tidy`` gives the unit of each row.
 
         Args:
             area (str): A zone name (see ``areas``) or an EIC code.

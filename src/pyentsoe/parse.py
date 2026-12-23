@@ -4,7 +4,9 @@ from __future__ import annotations  # For postponed evaluation of annotations
 
 import operator  # For sorting the pieces by start
 import re  # For the resolution pattern
+import warnings  # For telling the caller that prices are not in euros
 import xml.etree.ElementTree as ET  # For parsing the XML  # ruff: ignore[suspicious-xml-etree-import] - safe for this input; see parse_xml
+from pathlib import Path  # For the package's folder, skipped in warnings
 
 import pandas as pd  # For the price series and time steps
 
@@ -14,6 +16,12 @@ from pyentsoe.exceptions import (
 )
 
 _RESOLUTION = re.compile(r"^PT(\d+)([MH])$")
+
+#: The currency most zones publish in; also assumed for a series naming none.
+_EURO = "EUR"
+
+# Warnings are reported at the caller's line, not inside the package.
+_PACKAGE_DIR = str(Path(__file__).parent)
 
 
 def _local(tag: str) -> str:
@@ -197,9 +205,13 @@ def parse_xml(xml_text: str | bytes) -> ET.Element:
     return ET.fromstring(xml_text)  # ruff: ignore[suspicious-xml-element-tree-usage] - see docstring
 
 
-def parse_prices(xml_text: str | bytes) -> pd.Series:
+def parse_price_table(xml_text: str | bytes) -> pd.DataFrame:
     """
-    This function parses a day-ahead price document (A44) into a UTC-indexed series in EUR/MWh.
+    This function parses a day-ahead price document (A44) into prices with their currency.
+
+    Each ``<TimeSeries>`` names its currency in ``currency_Unit.name``; some
+    zones published in their own currency in some years. A series that names
+    none counts as euros. Prices are never converted.
 
     When the document carries several classification sequences for the same
     hours (some zones publish more than one auction result), only sequence 1 is
@@ -211,24 +223,26 @@ def parse_prices(xml_text: str | bytes) -> pd.Series:
         xml_text (str | bytes): The XML document.
 
     Returns:
-        pd.Series: Prices named ``price``, indexed by UTC ``time``.
+        pd.DataFrame: The columns ``price`` and ``currency`` (a code such as
+        ``EUR``), indexed by UTC ``time``.
 
     Raises:
         NoMatchingDataError: If the document holds no price points.
     """
     root = parse_xml(xml_text)
     check_acknowledgement(root)
-    pieces: list[tuple[pd.Timedelta, pd.Series]] = []
+    pieces: list[tuple[pd.Timedelta, pd.DataFrame]] = []
     for series in _children(root, "TimeSeries"):
         sequence = _text(
             series, "classificationSequence_AttributeInstanceComponent.position"
         )
         if sequence not in {None, "1"}:
             continue
+        currency = (_text(series, "currency_Unit.name") or "").strip() or _EURO
         pieces.extend(
             (
                 resolution_to_offset(_text(period, "resolution") or ""),
-                _period_series(period),
+                _period_series(period).to_frame().assign(currency=currency),
             )
             for period in _children(series, "Period")
         )
@@ -238,7 +252,50 @@ def parse_prices(xml_text: str | bytes) -> pd.Series:
     # Finest resolution first (the sort is stable, so document order breaks
     # ties); dropping duplicates before sorting by time keeps that order.
     pieces.sort(key=operator.itemgetter(0))
-    prices: pd.Series = pd.concat([piece for _, piece in pieces])
-    prices = prices[~prices.index.duplicated(keep="first")].sort_index()
-    prices.index.name = "time"
-    return prices
+    table: pd.DataFrame = pd.concat([piece for _, piece in pieces])
+    table = table[~table.index.duplicated(keep="first")].sort_index()
+    table.index.name = "time"
+    return table
+
+
+def plain_prices(table: pd.DataFrame) -> pd.Series:
+    """
+    This function drops the currency of a price table, with a warning if it is not all euros.
+
+    The plain series has no room for a unit, so the warning is the only sign
+    that its numbers are in another currency.
+
+    Args:
+        table (pd.DataFrame): The columns ``price`` and ``currency``; the zone,
+            if known, is in ``attrs["area"]``.
+
+    Returns:
+        pd.Series: The ``price`` column, unconverted.
+    """
+    currencies = sorted(set(table["currency"]))
+    if currencies not in ([], [_EURO]):
+        area = table.attrs.get("area")
+        msg = (
+            f"Day-ahead prices{f' for {area}' if area else ''} are in "
+            f"{' and '.join(currencies)}, not only {_EURO}. They are not "
+            "converted; tidy=True gives the unit of each row."
+        )
+        warnings.warn(msg, UserWarning, skip_file_prefixes=(_PACKAGE_DIR,))
+    return table["price"]
+
+
+def parse_prices(xml_text: str | bytes) -> pd.Series:
+    """
+    This function parses a day-ahead price document (A44) into a UTC-indexed series.
+
+    Prices are per MWh in the document's currency: EUR for most zones. If it
+    is another one, a ``UserWarning`` names it; prices are never converted.
+    See :func:`parse_price_table` for how overlapping series are resolved.
+
+    Args:
+        xml_text (str | bytes): The XML document.
+
+    Returns:
+        pd.Series: Prices named ``price``, indexed by UTC ``time``.
+    """
+    return plain_prices(parse_price_table(xml_text))

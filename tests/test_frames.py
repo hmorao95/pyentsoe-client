@@ -4,7 +4,7 @@ from __future__ import annotations  # For postponed evaluation of annotations
 
 import logging  # For the captured log level
 import sys  # For hiding polars from imports
-from typing import TYPE_CHECKING  # For imports needed only by the type checker
+from pathlib import Path  # For file paths
 
 import pandas as pd  # For the expected types and values
 import pytest  # For fixtures, skips and parametrisation
@@ -17,9 +17,6 @@ from pyentsoe import (
     EntsoeClient,  # For the client under test
 )
 from pyentsoe._frames import finish_tidy  # For the tidy helper  # ruff: ignore[import-private-name] - tests exercise the helper directly
-
-if TYPE_CHECKING:
-    from pathlib import Path  # For the temporary file paths
 
 # -- tidy, polars, parquet and incremental updates ------------------------
 
@@ -50,6 +47,39 @@ def test_tidy_columns_dtypes_and_utc_dates(
     assert set(frame["area"]) == {"PT"}
     assert set(frame["unit"]) == {"EUR/MWh"}
     assert list(frame.index) == [0, 1, 2]
+
+
+def test_tidy_unit_is_the_published_currency(
+    leva_api: None, entsoe: EntsoeClient
+) -> None:
+    """This function checks that the tidy unit names each row's currency, without a warning."""
+    frame = entsoe.day_ahead_prices("BG", "2025-06-01", "2026-06-01", tidy=True)
+    assert list(frame["unit"]) == ["BGN/MWh"] * 2 + ["EUR/MWh"] * 2
+    assert set(frame["value"]) == {100.0}
+
+
+def test_plain_prices_in_another_currency_warn(
+    leva_api: None, entsoe: EntsoeClient, tmp_path: Path
+) -> None:
+    """This function checks that every output without a unit warns, at the caller's line, and keeps the numbers."""
+    args = ("BG", "2025-06-01", "2026-06-01")
+    with pytest.warns(UserWarning, match="for BG are in BGN and EUR") as caught:
+        prices = entsoe.day_ahead_prices(*args)
+    assert [Path(w.filename).name for w in caught] == ["test_frames.py"]
+    assert prices.name == "price"
+    assert list(prices) == [100.0] * 4
+    with pytest.warns(UserWarning, match="BGN"):
+        entsoe.update_csv(tmp_path / "bg.csv", *args)
+    with pytest.warns(UserWarning, match="BGN"):
+        entsoe.to_parquet(tmp_path / "bg.parquet", *args)
+
+
+def test_plain_prices_in_euros_do_not_warn(
+    leva_api: None, entsoe: EntsoeClient
+) -> None:
+    """This function checks that a range published in euros gives no warning (pytest would raise it)."""
+    prices = entsoe.day_ahead_prices("BG", "2026-01-01", "2026-06-01")
+    assert list(prices) == [100.0] * 2
 
 
 def test_tidy_coerces_non_numeric_and_sorts() -> None:

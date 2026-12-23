@@ -53,14 +53,18 @@ def document(*series: str) -> bytes:
     return f'<Publication_MarketDocument xmlns="{NS}">{inner}</Publication_MarketDocument>'.encode()
 
 
-def time_series(*periods: str, sequence: int | None = None) -> str:
-    """This function builds a ``<TimeSeries>``, optionally with a classification sequence."""
+def time_series(
+    *periods: str, sequence: int | None = None, currency: str | None = None
+) -> str:
+    """This function builds a ``<TimeSeries>``, optionally with a classification sequence and a currency."""
     seq = (
         ""
         if sequence is None
         else f"<classificationSequence_AttributeInstanceComponent.position>{sequence}"
         "</classificationSequence_AttributeInstanceComponent.position>"
     )
+    if currency is not None:
+        seq += f"<currency_Unit.name>{currency}</currency_Unit.name>"
     return f"<TimeSeries>{seq}<curveType>A03</curveType>{''.join(periods)}</TimeSeries>"
 
 
