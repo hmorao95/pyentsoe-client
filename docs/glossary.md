@@ -13,7 +13,7 @@ EIC code
 
 day-ahead price
   The clearing price of the day-ahead auction for one delivery period, in
-  EUR/MWh. Hourly, and 15-minute from late 2025.
+  EUR/MWh for most zones. Hourly, and 15-minute from late 2025.
 
 curve type A03
   A series format in which a point is omitted when its value equals the

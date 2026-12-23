@@ -121,6 +121,21 @@ def price_api(api: responses.RequestsMock) -> list[float]:
 
 
 @pytest.fixture
+def leva_api(api: responses.RequestsMock) -> None:
+    """This function serves two hours a year at 100.0: in BGN before 2026, in EUR from then on."""
+
+    def handler(query: dict[str, str]) -> Outcome:
+        start = pd.Timestamp(query["periodStart"], tz="UTC")
+        stamps = [start + pd.Timedelta(hours=h) for h in (0, 2)]
+        lo, hi = (stamp.strftime("%Y-%m-%dT%H:%MZ") for stamp in stamps)
+        currency = "BGN" if start.year < 2026 else "EUR"
+        points = period(lo, hi, "PT60M", [(1, 100.0)])
+        return 200, document(time_series(points, currency=currency))
+
+    serve(api, handler)
+
+
+@pytest.fixture
 def entsoe(monkeypatch: pytest.MonkeyPatch) -> EntsoeClient:
     """This function returns a client with a dummy token."""
     monkeypatch.setenv("ENTSOE_API_TOKEN", FAKE_TOKEN)
