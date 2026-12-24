@@ -315,7 +315,7 @@ and serve canned XML documents; they never call the API.
 
 If you use this package, please cite it (see [CITATION.cff](CITATION.cff)):
 
-> Morão, H. (2026). *pyentsoe-client* (version 0.3.0). https://github.com/hmorao95/pyentsoe-client
+> Morão, H. (2026). *pyentsoe-client* (version 0.4.0). https://github.com/hmorao95/pyentsoe-client
 
 Please also credit the data source: "ENTSO-E Transparency Platform".
 
