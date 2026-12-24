@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-24
+
 ### Fixed
 
 - Prices that ENTSO-E publishes in another currency (for example Bulgaria in
@@ -356,7 +358,8 @@ The first release on PyPI (`pip install pyentsoe-client`).
   This applies to every method that takes `start`/`end`, including the spliced
   German series, the file writers and the CLI.
 
-[Unreleased]: https://github.com/hmorao95/pyentsoe-client/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/hmorao95/pyentsoe-client/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/hmorao95/pyentsoe-client/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/hmorao95/pyentsoe-client/compare/v0.2.4...v0.3.0
 [0.2.4]: https://github.com/hmorao95/pyentsoe-client/compare/v0.2.3...v0.2.4
 [0.2.3]: https://github.com/hmorao95/pyentsoe-client/compare/v0.2.2...v0.2.3
