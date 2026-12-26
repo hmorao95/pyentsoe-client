@@ -2,12 +2,15 @@
 
 from __future__ import annotations  # For postponed evaluation of annotations
 
+import re  # For matching a refusal's text
+
 import pandas as pd  # For the expected timestamps and steps
 import pytest  # For raises checks and parametrisation
 
 from fakes import (
-    ACK_999,  # For the no-data acknowledgement
     ACK_OTHER,  # For an error acknowledgement
+    REFUSALS,  # For the refusals that carry the code of an empty answer
+    acknowledgement,  # For the API's error document
     document,  # For wrapping time series in a document
     period,  # For building periods
     time_series,  # For building time series
@@ -278,10 +281,36 @@ def test_document_without_points_means_no_data() -> None:
         parse_prices(document())
 
 
-def test_acknowledgement_999_means_no_data() -> None:
-    """This function checks that reason code 999 is the API's "no matching data"."""
-    with pytest.raises(NoMatchingDataError):
-        parse_prices(ACK_999)
+@pytest.mark.parametrize(
+    "text",
+    [
+        "No matching data found",
+        "No matching data found for Data item ENERGY_PRICES [12.1.D] (10YCZ-CEPS-----N)",
+        "\n  no Matching\n data found.\n",
+    ],
+    ids=["recorded", "recorded-with-item", "made-up-case-and-spaces"],
+)
+def test_no_matching_data_texts_mean_no_data(text: str) -> None:
+    """This function checks that the service's text for an empty answer is recognised in every form."""
+    with pytest.raises(NoMatchingDataError, match=r"(?i)matching"):
+        parse_prices(acknowledgement(text))
+
+
+@pytest.mark.parametrize("text", REFUSALS.values(), ids=REFUSALS)
+def test_recorded_refusals_with_code_999_are_errors(text: str) -> None:
+    """This function checks that a refusal is not read as "no data", and that its text is shown."""
+    with pytest.raises(EntsoeError, match=re.escape(text.strip())) as info:
+        parse_prices(acknowledgement(text))
+    assert not isinstance(info.value, NoMatchingDataError)
+    assert "\n" not in str(info.value)
+
+
+@pytest.mark.parametrize("text", [None, "", "  "], ids=["none", "empty", "blank"])
+def test_made_up_code_999_without_a_text_is_an_error(text: str | None) -> None:
+    """This function checks that the code alone does not count as "no data"."""
+    with pytest.raises(EntsoeError, match=r"\(reason 999\): no text given$") as info:
+        parse_prices(acknowledgement(text))
+    assert not isinstance(info.value, NoMatchingDataError)
 
 
 def test_other_acknowledgement_is_an_error() -> None:

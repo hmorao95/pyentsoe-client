@@ -5,6 +5,7 @@ from __future__ import annotations  # For postponed evaluation of annotations
 import logging  # For the captured log levels
 import re  # For matching the answer log lines
 import ssl  # For a certificate failure
+import traceback  # For what an uncaught error would print
 import urllib.parse  # For reading and encoding query strings
 from typing import TYPE_CHECKING  # For imports needed only by the type checker
 
@@ -18,6 +19,8 @@ import pyentsoe  # For the package's re-exported rate limit
 from fakes import (
     ACK_OTHER,  # For an error acknowledgement
     FAKE_TOKEN,  # For the dummy token
+    REFUSALS,  # For the refusals that carry the code of an empty answer
+    acknowledgement,  # For the API's error document
     day_document,  # For a one-day price document
     failing,  # For answers that fail, then succeed
     request_kwargs,  # For the arguments passed to the adapter
@@ -37,6 +40,8 @@ from pyentsoe import client as client_module  # For the base URL and User-Agent
 from pyentsoe.client import year_chunks  # For the chunk splitter under test
 
 if TYPE_CHECKING:
+    from pathlib import Path  # For the temporary folder's type
+
     from fakes import (
         Outcome,  # For the handler's return type
     )
@@ -105,6 +110,57 @@ def test_all_empty_range_raises(fake_api: list[dict[str, str]]) -> None:
     """This function checks that NoMatchingDataError is raised if every chunk is empty."""
     with pytest.raises(NoMatchingDataError):
         EntsoeClient(FAKE_TOKEN).day_ahead_prices("ES", "2016-02-01", "2016-03-01")
+
+
+@pytest.mark.parametrize("status", [200, 400])
+@pytest.mark.parametrize("text", REFUSALS.values(), ids=REFUSALS)
+def test_refused_year_stops_the_download(
+    api: responses.RequestsMock,
+    caplog: pytest.LogCaptureFixture,
+    tmp_path: Path,
+    text: str,
+    status: int,
+) -> None:
+    """This function checks that a refusal in the middle of a long range is raised, and no file is written or changed."""
+
+    def handler(query: dict[str, str]) -> Outcome:
+        start = pd.Timestamp(query["periodStart"], tz="UTC")
+        if start.year == 2023:
+            return status, acknowledgement(text)
+        return 200, day_document(start)
+
+    serve(api, handler)
+    client = EntsoeClient(FAKE_TOKEN)
+    path = tmp_path / "pt.csv"
+    client.update_csv(path, "PT", "2022", "2022")
+    before = path.read_bytes()
+    with pytest.raises(EntsoeError, match=re.escape(text.strip())) as info:
+        client.update_csv(path, "PT", "2022", "2024")
+    assert not isinstance(info.value, NoMatchingDataError)
+    assert path.read_bytes() == before
+    with pytest.raises(EntsoeError, match=re.escape(text.strip())):
+        client.to_parquet(tmp_path / "pt.parquet", "PT", "2022", "2024")
+    assert not (tmp_path / "pt.parquet").exists()
+    warned = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    message = "PT: chunk 2 of 3 (2023-01-01 to 2024-01-01) failed; the years fetched before it are not kept"
+    assert warned == [message, message]
+
+
+@pytest.mark.parametrize("status", [200, 400])
+def test_refusal_that_quotes_the_request_hides_the_token(
+    api: responses.RequestsMock, status: int
+) -> None:
+    """This function checks that a token quoted in the service's text is not in the error or its chain."""
+    token = "made up+token/0123456789=="  # ruff: ignore[hardcoded-password-string] - made up
+    encoded = urllib.parse.quote_plus(token)
+    body = acknowledgement(f"Bad request {token}, securityToken={encoded}")
+    serve(api, lambda _query: (status, body))
+    client = EntsoeClient(token)
+    with pytest.raises(EntsoeError, match="Bad request") as info:
+        client.day_ahead_prices("FR", "2020-01-01", "2020-01-02")
+    shown = "".join(traceback.format_exception(info.value))
+    assert token not in shown
+    assert encoded not in shown
 
 
 def test_local_time_zone(fake_api: list[dict[str, str]]) -> None:

@@ -20,6 +20,16 @@ and this project adheres to [Semantic Versioning](https://semver.org).
   quarter-hour steps. It takes a day without its day-ahead series, another order,
   or hourly day-ahead prices beside quarter-hour intraday ones to get a wrong
   price. None of these was seen in an answer for these zones.
+- A refusal or an outage of the service could pass for "no data". The reason code of
+  an empty answer, 999, also came with "The number of instances (365) exceeds the
+  allowed maximum (100)" in November 2025 and with "The combination of
+  [DOCUMENT_TYPE=A44] is not valid" on 13 January 2026. A year answered like that was
+  left out of a long download without a word, and a single year raised
+  `NoMatchingDataError` without the service's text. Only the text "no matching data"
+  now means no data. Everything else with this code, also without a text, raises
+  `EntsoeError` with the service's words, in which the token is masked. In a download
+  of several years a warning in the log names the year that failed; nothing is
+  returned or written, and the years fetched before it are not kept.
 
 ## [0.4.0] - 2026-12-24
 

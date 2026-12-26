@@ -519,8 +519,9 @@ class EntsoeClient(BaseClient):
             EntsoeAuthError: On HTTP 401.
             EntsoeRateLimitError: On HTTP 429 (the token is banned for about
                 10 minutes).
-            EntsoeHTTPError: On any other HTTP error, including a 400 whose
-                body is not an acknowledgement document.
+            EntsoeError: On a 400 whose body is an acknowledgement document,
+                with its text (:class:`NoMatchingDataError` for no data).
+            EntsoeHTTPError: On any other HTTP error.
         """
         del label
         status = resp.status_code
@@ -530,7 +531,11 @@ class EntsoeClient(BaseClient):
             msg = "ENTSO-E rejected the token (HTTP 401)."
             raise EntsoeAuthError(msg)
         if status == _HTTP_BAD_REQUEST and resp.content:
-            raise_for_acknowledgement(resp.content)
+            try:
+                raise_for_acknowledgement(resp.content)
+            except EntsoeError as exc:
+                exc.args = (self._mask(str(exc)),)  # its text may quote the request
+                raise
         if status == _HTTP_TOO_MANY:
             msg = (
                 "ENTSO-E returned HTTP 429: the token went over the limit of "
@@ -556,7 +561,8 @@ class EntsoeClient(BaseClient):
 
         Long ranges are split into yearly calls. Resolution follows the market:
         hourly until the 2025 switch to 15-minute products, 15-minute after.
-        Chunks with no data are skipped.
+        Chunks with no data are skipped. Any other error in a chunk is raised,
+        and the chunks fetched before it are lost.
 
         Args:
             area (str): A zone name from :data:`pyentsoe.AREAS` or an EIC code.
@@ -573,6 +579,7 @@ class EntsoeClient(BaseClient):
         Raises:
             ValueError: If ``end`` is not after ``start``.
             NoMatchingDataError: If every chunk is empty.
+            EntsoeError: If a chunk failed or was refused.
         """
         info = lookup(area)
         # The name in the canonical case, so the tidy ``area`` key does not
@@ -604,6 +611,19 @@ class EntsoeClient(BaseClient):
                     chunk_hi.date(),
                 )
                 continue
+            except EntsoeError as exc:
+                exc.args = (self._mask(str(exc)),)  # its text may quote the request
+                if number > 1:
+                    _log.warning(
+                        "%s: chunk %d of %d (%s to %s) failed; the years fetched "
+                        "before it are not kept",
+                        area,
+                        number,
+                        len(chunks),
+                        chunk_lo.date(),
+                        chunk_hi.date(),
+                    )
+                raise
             _log.debug(
                 "%s: chunk %d of %d (%s to %s), %d prices",
                 area,

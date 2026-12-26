@@ -20,6 +20,10 @@ _RESOLUTION = re.compile(r"^PT(\d+)([MH])$")
 #: The currency most zones publish in; also assumed for a series naming none.
 _EURO = "EUR"
 
+#: The service's text for an empty answer, in lower case. Its reason code, 999,
+#: also comes with refusals and during outages, so the text decides.
+_NO_DATA = "no matching data"
+
 #: The ``contract_MarketAgreement.type`` of a day-ahead auction. The same document
 #: also lists the intraday auctions of some zones, with the type ``A07``.
 _DAY_AHEAD = "A01"
@@ -116,21 +120,26 @@ def check_acknowledgement(root: ET.Element) -> None:
     """
     This function raises if the document is an acknowledgement (the API's error format).
 
+    The reason code of an empty answer, 999, is also that of refusals (too many
+    time series, too long a period) and of outages. Only the text tells them
+    apart, so 999 with any other text, or with none, is an error.
+
     Args:
         root (ET.Element): The root element of a response document.
 
     Raises:
-        NoMatchingDataError: If the acknowledgement's reason code is 999.
-        EntsoeError: For any other acknowledgement.
+        NoMatchingDataError: If the reason code is 999 and the text says "no
+            matching data".
+        EntsoeError: For any other acknowledgement, with the service's text.
     """
     if _local(root.tag) != "Acknowledgement_MarketDocument":
         return
     reason = _child(root, "Reason")
     code = None if reason is None else _text(reason, "code")
-    text = None if reason is None else _text(reason, "text")
-    if code == "999":
-        raise NoMatchingDataError(text or "No matching data found.")
-    msg = f"ENTSO-E refused the request (reason {code}): {text}"
+    text = " ".join(("" if reason is None else _text(reason, "text") or "").split())
+    if code == "999" and _NO_DATA in text.lower():
+        raise NoMatchingDataError(text)
+    msg = f"ENTSO-E refused the request (reason {code}): {text or 'no text given'}"
     raise EntsoeError(msg)
 
 

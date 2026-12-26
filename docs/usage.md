@@ -48,9 +48,14 @@ repository.
 - **Intraday auctions.** For some zones, such as Spain, the same document lists
   the intraday auctions. Only day-ahead prices are returned. A day with intraday
   prices only is missing, and a `UserWarning` names it.
-- **Empty periods.** A "no matching data" answer (reason code 999) inside a long
-  range is skipped. If the whole range is empty,
-  {py:class}`~pyentsoe.NoMatchingDataError` is raised.
+- **Empty periods.** A year for which the service answers "no matching data" is
+  skipped. If the whole range is empty, {py:class}`~pyentsoe.NoMatchingDataError` is raised.
+- **Refusals.** The service uses the reason code of an empty answer, 999, also for
+  refusals (such as too many series) and during outages. These raise {py:class}`~pyentsoe.EntsoeError`
+  with the service's text. An error in one year stops the whole download: nothing
+  is returned or written, and the years fetched before it have to be fetched again,
+  at one request a year. With `update_csv` you can go year by year instead: each
+  call keeps what it fetched.
 - **German zone split.** `day_ahead_prices_spliced` joins DE-AT-LU (before
   2018-10-01) and DE-LU (after) into one German series.
 
