@@ -33,7 +33,7 @@ Layout:
 - `tests/`: offline pytest suite (no API calls): one `test_<module>.py` per
   module, the canned XML and fake-API helpers in `fakes.py`, shared fixtures
   in `conftest.py`. `test_writing.py` is about files written over earlier ones,
-  by `--out` and `to_parquet`.
+  by `--out` and `to_parquet`, and about the access rights of all output files.
 - `examples/`: runnable scripts; linted and type-checked like the package.
 - `outputs/`: default destination for CLI extracts (gitignored).
 
