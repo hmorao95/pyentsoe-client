@@ -11,7 +11,9 @@ from __future__ import annotations  # For postponed evaluation of annotations
 
 import io  # For spotting text streams to reconfigure
 import sys  # For the standard streams
+from functools import partial  # For the writer of each output format
 from pathlib import Path  # For the output and log file paths
+from typing import TYPE_CHECKING  # For imports needed only by the type checker
 
 import pandas as pd  # For the price series and frames shown
 from wrapkit.cli import (
@@ -26,9 +28,16 @@ from wrapkit.log import (
     package_logger,  # For the package's logger
 )
 
+from pyentsoe._frames import (
+    check_writable,  # For refusing an output file before a download
+    replace_file,  # For writing an output file in one step
+)
 from pyentsoe.areas import AREAS  # For listing the known zones
 from pyentsoe.client import EntsoeClient  # For the client the commands use
 from pyentsoe.exceptions import EntsoeError  # For the errors reported as one line
+
+if TYPE_CHECKING:
+    from collections.abc import Callable  # For the writer's type
 
 _log = package_logger("pyentsoe")
 
@@ -137,18 +146,28 @@ class _Cli:
             return prices.to_string(index=False) if tidy else prices.to_string()
         path = self._resolve_out(out)
         suffix = path.suffix.lower()
+        write: Callable[[Path], object]
         if suffix == ".parquet":
             frame = prices if tidy else prices.rename_axis("time").reset_index()
-            frame.to_parquet(path, index=False)
+            write = partial(frame.to_parquet, index=False)
         elif suffix == ".json":
-            if tidy:
-                prices.to_json(path, orient="records", date_format="iso", indent=2)
-            else:
-                prices.to_json(path, date_format="iso")
+            shape = {"orient": "records", "indent": 2} if tidy else {}
+            write = partial(prices.to_json, date_format="iso", **shape)
         else:
-            prices.to_csv(path, index=not tidy)
+            write = partial(prices.to_csv, index=not tidy)
+        replace_file(path, write)
         _log.info("Wrote %d rows to %s", len(prices), path)
         return f"Wrote {len(prices):,} rows -> {path}"
+
+    def _check_out(self, out: str | None) -> None:
+        """
+        This method refuses an output file that cannot be written, before a download.
+
+        Args:
+            out (str | None): Destination file, if any.
+        """
+        if out:
+            check_writable(self._resolve_out(out))
 
     @staticmethod
     def areas() -> str:
@@ -195,6 +214,7 @@ class _Cli:
         Returns:
             str: The rendered prices, or a status line when ``out`` is used.
         """
+        self._check_out(out)
         prices = self._client.day_ahead_prices(
             area, str(start), str(end), tz=tz, tidy=tidy
         )
@@ -218,6 +238,7 @@ class _Cli:
         Returns:
             str: The rendered prices, or a status line when ``out`` is used.
         """
+        self._check_out(out)
         prices = self._client.day_ahead_prices_spliced(str(start), str(end), tidy=tidy)
         return self._emit(prices, out)
 
@@ -266,6 +287,9 @@ class _Cli:
         """
         This method creates or incrementally updates a CSV of day-ahead prices.
 
+        Keep one file per bidding zone, or use ``--tidy`` for several zones in
+        one file: only the tidy columns name the zone.
+
         Args:
             path (str): The CSV to create or update; a bare name goes to
                 ``outputs/``.
@@ -311,8 +335,8 @@ def main() -> None:
     """
     This function runs the Fire-generated command-line interface.
 
-    An expected error (missing token, unknown area, empty range, HTTP failure)
-    prints a concise ``Error: ...`` line and exits with code 1; the traceback
+    An expected error (missing token, unknown area, empty range, HTTP failure, a
+    file that cannot be written) prints a concise ``Error: ...`` line and exits with code 1; the traceback
     still goes to the log (shown with ``--log-level DEBUG`` and always written
     to ``--log-file``). ``--tidy`` works before or after the command.
     """
@@ -320,7 +344,7 @@ def main() -> None:
         _Cli,
         name="pyentsoe-client",
         logger=_log,
-        expected=(EntsoeError, KeyError, ValueError),
+        expected=(EntsoeError, KeyError, ValueError, OSError),
         bool_flags=("tidy",),
     )
 

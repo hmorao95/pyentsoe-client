@@ -52,6 +52,18 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
   Where both spellings had a row, fetch that range again with `update_csv`: it
   overwrites a price that was revised in between.
+- `--out` wrote straight over an earlier file, so a write that failed halfway left a
+  cut file in its place. `--out` and `to_parquet` now write the new file in a folder
+  beside the target and move it over the old one once it is complete. The file keeps
+  its mode, a link keeps pointing to it, and other Windows accounts can read a
+  Parquet file as they can one written directly. A read-only or locked file is
+  refused before anything is fetched, and the command line reports a file that cannot
+  be written in one line.
+  Not corrected here: on Windows, with Python 3.12.4 or later, a CSV that
+  `update_csv` keeps can be opened only by the account that wrote it, administrators
+  and the system. wrapkit, which writes it, does this up to version 0.11.9. The data
+  in the file are right, and `icacls FILE /reset` gives it the rights of its folder
+  until the next update.
 - `start=2025`, a number, was read as 1 January 1970. A whole number now means what
   its text means. A decimal number raises `ValueError`, since 2024.10 is the same
   number as 2024.1.
@@ -59,6 +71,13 @@ and this project adheres to [Semantic Versioning](https://semver.org).
   A day whose figures can be read day first or month first now raises `ValueError`,
   and so do figures without a year in four digits (`26-11-01`, `Nov 26`, `12:00`).
   Days with one reading are accepted as before.
+
+### Changed
+
+- The README says to keep one CSV per bidding zone, or to use `tidy=True` for several
+  zones in one file. The default shape does not name the zone, so updating a file
+  with a second zone replaces the prices of the first. If that happened, fetch the
+  whole range again for the right zone.
 
 ## [0.4.0] - 2026-12-24
 

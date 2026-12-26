@@ -165,6 +165,10 @@ run. Use the same `tidy` setting on every run: a file of the other shape raises
 `wrapkit.incremental.SchemaChangeError`. `new_observations` is the file-free
 version: it compares a DataFrame (or CSV path) with a fresh pull.
 
+Keep one file per bidding zone in the default shape, or use `tidy=True` for several
+zones in one file. The default shape does not name the zone, so the prices of a
+second one replace those of the first.
+
 ```python
 client.update_csv("pt.csv", "PT", "2024-01-01", "2026-01-01")
 client.update_csv("pt_tidy.csv", "PT", "2024-01-01", "2026-01-01", tidy=True)
@@ -180,6 +184,9 @@ German series.
 client.to_parquet("pt.parquet", "PT", "2024-01-01", "2025-01-01")  # time, price
 client.to_parquet("pt_tidy.parquet", "PT", "2024-01-01", "2025-01-01", tidy=True)
 ```
+
+An existing file is replaced once the new one is complete, so a failed write leaves
+it as it was. The same holds for `--out` on the command line.
 
 ## Request limits
 

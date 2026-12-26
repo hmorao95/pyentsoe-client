@@ -21,6 +21,7 @@ import numbers  # For telling a year given as a number from a decimal one
 import os  # For the token in the environment
 import re  # For the pattern of a day in figures
 import urllib.parse  # For checking and splitting the base URL
+from pathlib import Path  # For the output paths
 from typing import (
     TYPE_CHECKING,  # For imports needed only by the type checker
     Any,  # For loose parameter and keyword types
@@ -42,6 +43,7 @@ from wrapkit.log import package_logger  # For the package's logger
 
 from pyentsoe._frames import as_polars as as_polars_frame  # For the polars conversion
 from pyentsoe._frames import (
+    check_writable,  # For refusing a Parquet file before a download
     finish_tidy,  # For the tidy layout
     new_rows,  # For the rows missing from an extract
     update_csv_file,  # For upserting into the CSV
@@ -66,7 +68,6 @@ from pyentsoe.parse import (
 
 if TYPE_CHECKING:
     from collections.abc import Callable  # For the type of the date readers
-    from pathlib import Path  # For the output paths in annotations
 
     import polars as pl  # For the polars return types
     from wrapkit.http import GiveUpEvent, RetryEvent  # For the retry hooks' event types
@@ -969,7 +970,9 @@ class EntsoeClient(BaseClient):
         This method fetches day-ahead prices and writes them to a Parquet file in one step.
 
         The default shape is written as ``time`` (tz-aware) and ``price``
-        columns; ``tidy=True`` writes the tidy columns.
+        columns; ``tidy=True`` writes the tidy columns. An existing file is
+        replaced once the new one is complete. A read-only or locked one raises
+        ``PermissionError`` before anything is fetched.
 
         Args:
             path (str | Path): Destination ``.parquet`` path.
@@ -983,6 +986,7 @@ class EntsoeClient(BaseClient):
         Returns:
             Path: The path that was written.
         """
+        check_writable(Path(path))
         return write_parquet(self._frame(area, start, end, **kwargs), path)
 
     def new_observations(
@@ -1036,7 +1040,9 @@ class EntsoeClient(BaseClient):
         the range again, upsert on the row key (timestamp, plus ``area`` in the
         tidy shape), overwrite revised prices, append new rows and keep stored
         rows outside the fetched range. If nothing changed the file is left
-        untouched.
+        untouched. Keep one file per bidding zone in the default shape, or use
+        ``tidy=True`` for several zones in one file: the default shape does not
+        name the zone, so a second one replaces the prices of the first.
 
         Args:
             path (str | Path): The CSV to create or update in place.

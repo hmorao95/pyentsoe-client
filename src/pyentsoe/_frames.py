@@ -5,7 +5,8 @@ The client's data methods call :func:`finish_tidy` and :func:`as_polars` at the
 end, and :meth:`~pyentsoe.EntsoeClient.update_csv` and
 :meth:`~pyentsoe.EntsoeClient.new_observations` are thin wrappers over
 :func:`update_csv_file` and :func:`new_rows`. The tidy shape, polars conversion
-and file writing come from ``wrapkit``, shared with the other API wrappers.
+and CSV updates come from ``wrapkit``, shared with the other API wrappers;
+:func:`replace_file` writes the other files.
 
 :func:`new_rows` keeps its own comparison here: the default shape's ``time``
 key is timezone-aware, so stored and fresh rows are compared in UTC, which
@@ -17,6 +18,9 @@ every run.
 
 from __future__ import annotations  # For postponed evaluation of annotations
 
+import os  # For telling Windows from other systems
+import secrets  # For a folder name that is not in use
+import shutil  # For the file mode and for removing the folder
 from pathlib import Path  # For the Parquet and CSV paths
 from typing import TYPE_CHECKING  # For imports needed only by the type checker
 
@@ -24,11 +28,13 @@ import pandas as pd  # For the frames read, compared and written
 from wrapkit.frames import as_polars as _as_polars  # For the polars conversion
 from wrapkit.frames import tidy_frame  # For the shared tidy layout
 from wrapkit.incremental import update_frame  # For updating a stored CSV in one call
-from wrapkit.io import write_frame  # For writing the Parquet file
 from wrapkit.log import package_logger  # For the package's logger
 
 if TYPE_CHECKING:
-    from collections.abc import Hashable  # For the key-column dtype map's type
+    from collections.abc import (
+        Callable,  # For the type of the writers
+        Hashable,  # For the key-column dtype map's type
+    )
 
     import polars as pl  # For the polars return type
 
@@ -64,6 +70,66 @@ def as_polars(frame: pd.DataFrame) -> pl.DataFrame:
     return _as_polars(frame, _DIST)
 
 
+def check_writable(path: Path) -> None:
+    """
+    This function refuses a read-only or locked file, or a folder, as a destination.
+
+    It is called before a download, so that the prices are not fetched in vain.
+    A file that does not exist yet, and a device such as ``/dev/stdout``, pass.
+
+    Args:
+        path (Path): The file to be written.
+    """
+    if path.is_file() or path.is_dir():
+        with path.open("ab"):
+            pass
+
+
+def replace_file(path: Path, write: Callable[[Path], object]) -> None:
+    """
+    This function lets ``write`` make a new file and moves it to ``path`` once it is complete.
+
+    A write that fails halfway (a full disk, a stopped program) so leaves an
+    earlier file of that name as it was. As when a file is written in place, an
+    existing one keeps its mode, a read-only or locked one is refused, the file
+    a link points to is the one replaced, and a device such as ``/dev/stdout`` is
+    written directly.
+
+    The new file lies in a folder of its own beside ``path``, under the same
+    name, from which pandas infers a compression. The folder is not made with
+    ``tempfile``: on Windows a file moved out of such a folder stays closed to
+    other accounts, and where no file may be added ``tempfile`` tries names
+    without end.
+
+    Args:
+        path (Path): The destination.
+        write (Callable[[Path], object]): Writes the file to the path it is given.
+
+    Raises:
+        OSError: If the folder of ``path`` does not exist or takes no new file,
+            or ``path`` may not be written.
+    """
+    if path.exists() and not path.is_file():
+        write(path)
+        return
+    target = path.resolve() if path.is_symlink() else path
+    if not target.parent.is_dir():
+        msg = f"Cannot save file into a non-existent directory: '{target.parent}'"
+        raise OSError(msg)
+    check_writable(target)
+    folder = target.with_name(f".pyentsoe-{secrets.token_hex(8)}")
+    # On Windows the mode 0o700 would make the folder private, as tempfile does.
+    folder.mkdir(mode=0o777 if os.name == "nt" else 0o700)
+    try:
+        draft = folder / path.name
+        write(draft)
+        if target.exists():
+            shutil.copymode(target, draft)
+        draft.replace(target)
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
 def write_parquet(frame: pd.DataFrame, path: str | Path) -> Path:
     """
     This function writes a frame to Parquet without its index and logs the row count.
@@ -75,9 +141,10 @@ def write_parquet(frame: pd.DataFrame, path: str | Path) -> Path:
     Returns:
         Path: The path that was written.
     """
-    written = write_frame(frame, path, "parquet")
-    _log.info("Wrote %d rows to %s", len(frame), written)
-    return written
+    path = Path(path)
+    replace_file(path, lambda draft: frame.to_parquet(draft, index=False))
+    _log.info("Wrote %d rows to %s", len(frame), path)
+    return path
 
 
 # -- incremental updates ----------------------------------------------------
