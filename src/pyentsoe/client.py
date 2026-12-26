@@ -593,7 +593,7 @@ class EntsoeClient(BaseClient):
                 "periodEnd": _api_time(chunk_hi),
             }
             try:
-                part = parse_price_table(self.raw(params))
+                part = parse_price_table(self.raw(params), area)
             except NoMatchingDataError:
                 _log.debug(
                     "%s: chunk %d of %d (%s to %s), no data",

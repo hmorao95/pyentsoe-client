@@ -5,6 +5,7 @@ from __future__ import annotations  # For postponed evaluation of annotations
 import logging  # For the captured log level
 import sys  # For hiding polars from imports
 from pathlib import Path  # For file paths
+from typing import TYPE_CHECKING  # For imports needed only by the type checker
 
 import pandas as pd  # For the expected types and values
 import pytest  # For fixtures, skips and parametrisation
@@ -12,11 +13,18 @@ from wrapkit.incremental import SchemaChangeError  # For the shape-change error
 
 from fakes import (
     FAKE_TOKEN,  # For the dummy token
+    document,  # For wrapping time series in a document
+    period,  # For building periods
+    serve,  # For answering the API's GETs
+    time_series,  # For building time series
 )
 from pyentsoe import (
     EntsoeClient,  # For the client under test
 )
 from pyentsoe._frames import finish_tidy  # For the tidy helper  # ruff: ignore[import-private-name] - tests exercise the helper directly
+
+if TYPE_CHECKING:
+    import responses  # For the HTTP mock's type
 
 # -- tidy, polars, parquet and incremental updates ------------------------
 
@@ -80,6 +88,33 @@ def test_plain_prices_in_euros_do_not_warn(
     """This function checks that a range published in euros gives no warning (pytest would raise it)."""
     prices = entsoe.day_ahead_prices("BG", "2026-01-01", "2026-06-01")
     assert list(prices) == [100.0] * 2
+
+
+@pytest.mark.parametrize("tidy", [False, True])
+def test_made_up_day_with_intraday_prices_only_is_not_stored(
+    api: responses.RequestsMock, entsoe: EntsoeClient, tmp_path: Path, *, tidy: bool
+) -> None:
+    """This function checks that no file gets intraday prices, and that the warning names the zone and the day."""
+    days = [("2026-11-26T00:00Z", "2026-11-27T00:00Z")]
+    days.append(("2026-11-27T00:00Z", "2026-11-28T00:00Z"))
+    xml = document(
+        time_series(period(*days[0], "PT15M", [(1, 100.0)]), contract="A01"),
+        *(
+            time_series(period(*day, "PT15M", [(1, 1.0)]), contract="A07", sequence=1)
+            for day in days
+        ),
+    )
+    serve(api, lambda _query: (200, xml))
+    args = ("ES", "2026-11-26", "2026-11-28")
+    message = "for ES from 2026-11-27 00:00 to 2026-11-28 00:00 UTC"
+    with pytest.warns(UserWarning, match=message) as caught:
+        entsoe.update_csv(tmp_path / "es.csv", *args, tidy=tidy)
+    assert [Path(w.filename).name for w in caught] == ["test_frames.py"]
+    with pytest.warns(UserWarning, match=message):
+        entsoe.to_parquet(tmp_path / "es.parquet", *args, tidy=tidy)
+    value = "value" if tidy else "price"
+    assert list(pd.read_csv(tmp_path / "es.csv")[value]) == [100.0] * 96
+    assert list(pd.read_parquet(tmp_path / "es.parquet")[value]) == [100.0] * 96
 
 
 def test_tidy_coerces_non_numeric_and_sorts() -> None:

@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+### Fixed
+
+- Prices of an intraday auction could be returned and stored as day-ahead prices.
+  For some zones the answer lists the intraday auctions beside the day-ahead one,
+  and the client did not look at the contract type of each series. It now returns
+  a series only if it is a day-ahead one (`A01`) or names no contract type. A day
+  with intraday prices only is missing, and a `UserWarning` names it.
+  Every version up to 0.4.0 has this fault, but ordinary days came out right: in
+  the answers looked at (Spain on 1 June and on 26 and 27 November 2026, the Czech
+  Republic on 2 December 2026) the day-ahead series comes first and has the same
+  quarter-hour steps. It takes a day without its day-ahead series, another order,
+  or hourly day-ahead prices beside quarter-hour intraday ones to get a wrong
+  price. None of these was seen in an answer for these zones.
+
 ## [0.4.0] - 2026-12-24
 
 ### Fixed

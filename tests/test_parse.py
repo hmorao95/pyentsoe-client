@@ -136,6 +136,123 @@ def test_mixed_resolutions_take_each_point_from_the_finest_series(
     assert prices.index[96] == pd.Timestamp("2025-10-02T00:00Z")
 
 
+# -- day-ahead and intraday auctions in one answer ------------------------------
+# Every recorded answer names the contract type of each series: A01 for the
+# day-ahead auction, A07 for an intraday one. The prices below are made up. A test
+# named "recorded layout" has the series of a day in the order of a recorded answer;
+# one named "made up" has a case that no recorded answer shows.
+def auction(
+    price: float,
+    span: tuple[str, str],
+    resolution: str = "PT15M",
+    contract: str | None = "A01",
+    sequence: int | None = None,
+) -> str:
+    """This function builds one auction's series, with the same price in every period."""
+    return time_series(
+        period(*span, resolution, [(1, price)]),
+        contract=contract,
+        sequence=sequence,
+    )
+
+
+def intraday(price: float, span: tuple[str, str]) -> list[str]:
+    """This function builds the three intraday auctions of a day; the third covers its second half."""
+    noon = span[1].replace("T23:00Z", "T11:00Z")
+    return [
+        auction(price, span, contract="A07", sequence=1),
+        auction(price + 1, span, contract="A07", sequence=2),
+        auction(price + 2, (noon, span[1]), contract="A07", sequence=3),
+    ]
+
+
+FIRST = ("2026-11-25T23:00Z", "2026-11-26T23:00Z")
+SECOND = ("2026-11-26T23:00Z", "2026-11-27T23:00Z")
+THIRD = ("2026-11-27T23:00Z", "2026-11-28T23:00Z")
+
+
+def test_recorded_layout_day_ahead_first_then_three_intraday_auctions() -> None:
+    """This function checks that a day listed as in the recorded Spanish and Czech answers gives its day-ahead prices."""
+    prices = parse_prices(
+        document(
+            auction(100, FIRST),
+            *intraday(1, FIRST),
+            auction(200, SECOND),
+            *intraday(5, SECOND),
+        )
+    )
+    assert list(prices) == [100] * 96 + [200] * 96
+
+
+def test_made_up_order_with_the_intraday_auctions_first() -> None:
+    """This function checks that the day-ahead price is returned wherever its series stands."""
+    day_ahead = auction(100, FIRST)
+    prices = parse_prices(document(*intraday(1, FIRST), day_ahead))
+    assert list(prices) == [100] * 96
+
+
+def test_made_up_hourly_day_ahead_beside_quarter_hour_intraday() -> None:
+    """This function checks that a finer intraday series does not replace the hourly day-ahead prices."""
+    day_ahead = auction(100, FIRST, "PT60M")
+    prices = parse_prices(document(day_ahead, *intraday(1, FIRST)))
+    assert list(prices) == [100] * 24
+
+
+def test_made_up_days_with_intraday_prices_only_are_missing_with_a_warning() -> None:
+    """This function checks that such days are left out, and named in one stretch in the warning."""
+    xml = document(auction(100, FIRST), *intraday(5, SECOND), *intraday(9, THIRD))
+    with pytest.warns(UserWarning, match="No day-ahead prices") as caught:
+        prices = parse_prices(xml)
+    assert list(prices) == [100] * 96
+    assert len(caught) == 1
+    assert str(caught[0].message) == (
+        "No day-ahead prices from 2026-11-26 23:00 to 2026-11-28 23:00 UTC. The "
+        "answer has intraday auction prices there; they are not returned."
+    )
+
+
+def test_made_up_answer_with_intraday_prices_only_means_no_data() -> None:
+    """This function checks that an answer without any day-ahead series is empty, not filled."""
+    with (
+        pytest.warns(UserWarning, match="2026-11-25 23:00 to 2026-11-26 23:00 UTC"),
+        pytest.raises(NoMatchingDataError),
+    ):
+        parse_prices(document(*intraday(1, FIRST)))
+
+
+@pytest.mark.parametrize("contract", [None, "", " A01 "])
+def test_made_up_series_without_a_contract_type_is_kept(contract: str | None) -> None:
+    """This function checks that only a series that names another contract type is left out."""
+    prices = parse_prices(
+        document(auction(100, FIRST, contract=contract), *intraday(1, FIRST))
+    )
+    assert list(prices) == [100] * 96
+
+
+@pytest.mark.parametrize(
+    ("start", "end", "hours"),
+    [
+        ("2026-03-28T23:00Z", "2026-03-29T22:00Z", 23),
+        ("2026-10-24T22:00Z", "2026-10-25T23:00Z", 25),
+    ],
+    ids=["spring", "autumn"],
+)
+@pytest.mark.parametrize(("resolution", "per_hour"), [("PT60M", 1), ("PT15M", 4)])
+def test_clock_change_days_have_23_and_25_hours(
+    start: str, end: str, hours: int, resolution: str, per_hour: int
+) -> None:
+    """This function checks the days on which the clocks change, hourly and in quarter hours."""
+    prices = parse_prices(
+        document(
+            auction(100, (start, end), resolution),
+            auction(1, (start, end), contract="A07", sequence=1),
+        )
+    )
+    assert list(prices) == [100] * hours * per_hour
+    assert prices.index[0] == pd.Timestamp(start)
+    assert prices.index[-1] == pd.Timestamp(end) - pd.Timedelta(hours=1) / per_hour
+
+
 def test_incomplete_points_are_skipped() -> None:
     """This function checks that a point without a price is ignored and filled forward."""
     xml = document(

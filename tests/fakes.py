@@ -54,9 +54,12 @@ def document(*series: str) -> bytes:
 
 
 def time_series(
-    *periods: str, sequence: int | None = None, currency: str | None = None
+    *periods: str,
+    sequence: int | None = None,
+    currency: str | None = None,
+    contract: str | None = None,
 ) -> str:
-    """This function builds a ``<TimeSeries>``, optionally with a classification sequence and a currency."""
+    """This function builds a ``<TimeSeries>``, optionally with a contract type, a sequence and a currency."""
     seq = (
         ""
         if sequence is None
@@ -65,6 +68,10 @@ def time_series(
     )
     if currency is not None:
         seq += f"<currency_Unit.name>{currency}</currency_Unit.name>"
+    if contract is not None:
+        seq += (
+            f"<contract_MarketAgreement.type>{contract}</contract_MarketAgreement.type>"
+        )
     return f"<TimeSeries>{seq}<curveType>A03</curveType>{''.join(periods)}</TimeSeries>"
 
 

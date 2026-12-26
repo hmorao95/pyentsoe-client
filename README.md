@@ -29,6 +29,9 @@ call and has a few format quirks. This client handles them:
   a common frequency before comparing zones.
 - **Several auction results.** When a document carries more than one
   classification sequence for the same hours, only sequence 1 is kept.
+- **Intraday auctions.** For some zones, such as Spain, the same document lists
+  the intraday auctions. Only day-ahead prices are returned. A day with intraday
+  prices only is missing, and a `UserWarning` names it.
 - **Empty periods.** A "no matching data" answer (reason code 999) inside a long
   range is skipped. If the whole range is empty, `NoMatchingDataError` is raised.
 - **German zone split.** `day_ahead_prices_spliced` joins DE-AT-LU (before
