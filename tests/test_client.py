@@ -200,6 +200,36 @@ def test_refusal_that_quotes_the_request_hides_the_token(
     assert encoded not in shown
 
 
+@pytest.mark.parametrize("status", [200, 400, 404])
+def test_snapshot_of_an_answer_that_quotes_the_token_hides_it(
+    api: responses.RequestsMock,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    status: int,
+) -> None:
+    """This function checks what the required wrapkit version ensures: versions before 0.11.6 store such a token."""
+    token = "made up+token/0123456789=="  # ruff: ignore[hardcoded-password-string] - made up
+    encoded = [
+        urllib.parse.quote_plus(token),
+        urllib.parse.quote(token),
+        urllib.parse.quote(token, safe=""),
+    ]
+    # The token has no capital letters, so this changes only %2B to %2b and the like.
+    forms = [token, *encoded, *(form.lower() for form in encoded)]
+    serve(api, lambda _query: (status, acknowledgement(" | ".join(forms))))
+    monkeypatch.setenv("WRAPKIT_SNAPSHOT_DIR", str(tmp_path))
+    monkeypatch.setenv("WRAPKIT_SNAPSHOT", "record")
+    with pytest.raises(EntsoeError) as info:
+        EntsoeClient(token).day_ahead_prices("FR", "2020-01-01", "2020-01-02")
+    files = [path for path in tmp_path.rglob("*") if path.is_file()]
+    assert files
+    stored = "".join(path.read_text(encoding="utf-8") for path in files)
+    shown = "".join(traceback.format_exception(info.value))
+    for form in forms:
+        assert form not in stored
+        assert form not in shown
+
+
 def test_local_time_zone(fake_api: list[dict[str, str]]) -> None:
     """This function checks that ``tz="local"`` converts to the zone's own time and other names pass through."""
     client = EntsoeClient(FAKE_TOKEN)

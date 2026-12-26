@@ -38,7 +38,8 @@ Layout:
 - `outputs/`: default destination for CLI extracts (gitignored).
 
 Shared plumbing comes from [`wrapkit`](https://github.com/hmorao95/wrapkit),
-required from PyPI as `wrapkit>=0.11,<0.12` in `pyproject.toml`: the package
+required from PyPI as `wrapkit>=0.11.6,<0.12` in `pyproject.toml` (earlier 0.11
+versions can store the token in a snapshot): the package
 logger and token redaction, the client base class (`BaseClient`: session,
 User-Agent, timeout, throttle, retries), CLI logging and the `main()` runner,
 the tidy shape, polars conversion, CSV updates and the end-of-period rule. Fix

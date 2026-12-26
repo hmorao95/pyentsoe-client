@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+### Security
+
+- wrapkit 0.11.6 or later is now required; before, any 0.11 version was accepted. A
+  snapshot recorded with `WRAPKIT_SNAPSHOT=record` holds every answer, errors
+  included. If the service quotes the request in an answer, wrapkit 0.11.0 to 0.11.2
+  store the token with it in clear. Versions 0.11.3 to 0.11.5 mask it as it was sent,
+  but not in every URL-encoded form, in snapshots and in error messages; that concerns
+  only tokens with signs such as `+`, `/` or `=`. No answer of ENTSO-E that quotes the
+  token is known. Before sharing a snapshot recorded with an earlier version, search
+  its files for your token.
+
 ### Fixed
 
 - Prices of an intraday auction could be returned and stored as day-ahead prices.
@@ -89,8 +100,7 @@ and this project adheres to [Semantic Versioning](https://semver.org).
   zones in one file. The default shape does not name the zone, so updating a file
   with a second zone replaces the prices of the first. If that happened, fetch the
   whole range again for the right zone.
-- The lock file for development moves to wrapkit 0.11.8. The supported range is
-  unchanged.
+- The lock file for development moves to wrapkit 0.11.8.
 
 ### Stored files
 
