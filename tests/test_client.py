@@ -549,11 +549,12 @@ def test_wrapkit_gets_days_with_the_year_first(
     assert seen == [handed_on, handed_on]
 
 
-@pytest.mark.parametrize("label", ["31/02/2026", "25/13/2026"])
-def test_days_that_do_not_exist_are_refused(label: str) -> None:
-    """This function checks that a day in figures that is in no calendar raises ``ValueError``."""
-    with pytest.raises(ValueError, match="2026"):
-        client_module._utc(label)
+@pytest.mark.parametrize("label", ["31/02/2026", "25/13/2026", "2026-13", "nonsense"])
+def test_dates_that_do_not_exist_are_refused(label: str) -> None:
+    """This function checks that text that is no date raises the package's own message, also as an end."""
+    for read in (client_module._utc, client_module._end_utc):
+        with pytest.raises(ValueError, match=f"Cannot tell which date '{label}' is"):
+            read(label)
 
 
 def test_day_with_the_same_figures_is_clear() -> None:

@@ -13,6 +13,7 @@ Requests go through a :class:`requests.Session`, by way of wrapkit's
 
 from __future__ import annotations  # For postponed evaluation of annotations
 
+import contextlib  # For giving dates that cannot be read one message
 import dataclasses  # For copying the retry policy with new values
 import datetime as dt  # For recognising a date object
 import itertools  # For pairing the yearly chunk edges
@@ -204,7 +205,8 @@ def _instant(value: object, read: Callable[[str], pd.Timestamp]) -> pd.Timestamp
     if isinstance(value, dt.date):  # a datetime or a Timestamp too
         stamp = pd.Timestamp(value)
     elif value is not None and not _unclear(value):
-        stamp = read(_year_first(str(value).strip()))
+        with contextlib.suppress(ValueError):  # the message below says what to write
+            stamp = read(_year_first(str(value).strip()))
     if stamp is None or pd.isna(stamp) or stamp.year < _FIRST_YEAR:
         msg = (
             f"Cannot tell which date {value!r} is. Write a day as 2026-11-01, a month "
