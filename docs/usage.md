@@ -45,9 +45,17 @@ repository.
   a common frequency before comparing zones.
 - **Several auction results.** When a document carries more than one
   classification sequence for the same hours, only sequence 1 is kept.
-- **Empty periods.** A "no matching data" answer (reason code 999) inside a long
-  range is skipped. If the whole range is empty,
-  {py:class}`~pyentsoe.NoMatchingDataError` is raised.
+- **Intraday auctions.** For some zones, such as Spain, the same document lists
+  the intraday auctions. Only day-ahead prices are returned. A day with intraday
+  prices only is missing, and a `UserWarning` names it.
+- **Empty periods.** A year for which the service answers "no matching data" is
+  skipped. If the whole range is empty, {py:class}`~pyentsoe.NoMatchingDataError` is raised.
+- **Refusals.** The service uses the reason code of an empty answer, 999, also for
+  refusals (such as too many series) and during outages. These raise {py:class}`~pyentsoe.EntsoeError`
+  with the service's text. An error in one year stops the whole download: nothing
+  is returned or written, and the years fetched before it have to be fetched again,
+  at one request a year. With `update_csv` you can go year by year instead: each
+  call keeps what it fetched.
 - **German zone split.** `day_ahead_prices_spliced` joins DE-AT-LU (before
   2018-10-01) and DE-LU (after) into one German series.
 
@@ -120,6 +128,10 @@ run: a file of the other shape raises `wrapkit.incremental.SchemaChangeError`.
 {py:meth}`~pyentsoe.EntsoeClient.new_observations` is the file-free version: it
 compares a DataFrame (or CSV path) with a fresh pull.
 
+Keep one file per bidding zone in the default shape, or use `tidy=True` for several
+zones in one file. The default shape does not name the zone, so the prices of a
+second one replace those of the first.
+
 ```python
 client.update_csv("pt.csv", "PT", "2024-01-01", "2026-01-01")
 client.update_csv("pt_tidy.csv", "PT", "2024-01-01", "2026-01-01", tidy=True)
@@ -135,6 +147,9 @@ German series.
 client.to_parquet("pt.parquet", "PT", "2024-01-01", "2025-01-01")  # time, price
 client.to_parquet("pt_tidy.parquet", "PT", "2024-01-01", "2025-01-01", tidy=True)
 ```
+
+An existing file is replaced once the new one is complete, so a failed write leaves
+it as it was. The same holds for `--out` on the command line.
 
 ## Command line
 

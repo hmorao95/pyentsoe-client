@@ -2,12 +2,18 @@
 
 from __future__ import annotations  # For postponed evaluation of annotations
 
+import datetime as dt  # For dates given as objects
 import logging  # For the captured log levels
 import re  # For matching the answer log lines
 import ssl  # For a certificate failure
+import traceback  # For what an uncaught error would print
 import urllib.parse  # For reading and encoding query strings
-from typing import TYPE_CHECKING  # For imports needed only by the type checker
+from typing import (
+    TYPE_CHECKING,  # For imports needed only by the type checker
+    Any,  # For dates of several types
+)
 
+import numpy as np  # For NumPy numbers and dates
 import pandas as pd  # For the chunk bounds and timestamps
 import pytest  # For fixtures, log capture and raises checks
 import requests  # For transport errors and request types
@@ -18,6 +24,8 @@ import pyentsoe  # For the package's re-exported rate limit
 from fakes import (
     ACK_OTHER,  # For an error acknowledgement
     FAKE_TOKEN,  # For the dummy token
+    REFUSALS,  # For the refusals that carry the code of an empty answer
+    acknowledgement,  # For the API's error document
     day_document,  # For a one-day price document
     failing,  # For answers that fail, then succeed
     request_kwargs,  # For the arguments passed to the adapter
@@ -37,6 +45,8 @@ from pyentsoe import client as client_module  # For the base URL and User-Agent
 from pyentsoe.client import year_chunks  # For the chunk splitter under test
 
 if TYPE_CHECKING:
+    from pathlib import Path  # For the temporary folder's type
+
     from fakes import (
         Outcome,  # For the handler's return type
     )
@@ -57,9 +67,13 @@ def test_year_chunks_split_at_utc_new_year() -> None:
 
 # -- client with a fake network ----------------------------------------------
 def test_missing_token_raises(monkeypatch: pytest.MonkeyPatch) -> None:
-    """This function checks that without a token, a request fails before touching the network."""
+    """This function checks that without a token, a request fails before touching the network, with a hint."""
     monkeypatch.delenv("ENTSOE_API_TOKEN", raising=False)
-    with pytest.raises(EntsoeAuthError):
+    message = (
+        "No ENTSO-E token. Pass token=... or set the ENTSOE_API_TOKEN environment "
+        "variable (ask transparency@entsoe.eu for Restful API access)."
+    )
+    with pytest.raises(EntsoeAuthError, match=f"^{re.escape(message)}$"):
         EntsoeClient().day_ahead_prices("FR", "2020-01-01", "2020-01-02")
 
 
@@ -105,6 +119,115 @@ def test_all_empty_range_raises(fake_api: list[dict[str, str]]) -> None:
     """This function checks that NoMatchingDataError is raised if every chunk is empty."""
     with pytest.raises(NoMatchingDataError):
         EntsoeClient(FAKE_TOKEN).day_ahead_prices("ES", "2016-02-01", "2016-03-01")
+
+
+@pytest.mark.parametrize("status", [200, 400])
+@pytest.mark.parametrize("text", REFUSALS.values(), ids=REFUSALS)
+def test_refused_year_stops_the_download(
+    api: responses.RequestsMock,
+    caplog: pytest.LogCaptureFixture,
+    tmp_path: Path,
+    text: str,
+    status: int,
+) -> None:
+    """This function checks that a refusal in the middle of a long range is raised, and no file is written or changed."""
+
+    def handler(query: dict[str, str]) -> Outcome:
+        start = pd.Timestamp(query["periodStart"], tz="UTC")
+        if start.year == 2023:
+            return status, acknowledgement(text)
+        return 200, day_document(start)
+
+    serve(api, handler)
+    client = EntsoeClient(FAKE_TOKEN)
+    path = tmp_path / "pt.csv"
+    client.update_csv(path, "PT", "2022", "2022")
+    before = path.read_bytes()
+    with pytest.raises(EntsoeError, match=re.escape(text.strip())) as info:
+        client.update_csv(path, "PT", "2022", "2024")
+    assert not isinstance(info.value, NoMatchingDataError)
+    assert path.read_bytes() == before
+    with pytest.raises(EntsoeError, match=re.escape(text.strip())):
+        client.to_parquet(tmp_path / "pt.parquet", "PT", "2022", "2024")
+    assert not (tmp_path / "pt.parquet").exists()
+    warned = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    message = "PT: chunk 2 of 3 (2023-01-01 to 2024-01-01) failed; the years fetched before it are not kept"
+    assert warned == [message, message]
+
+
+def test_snapshot_replays_without_a_token(
+    api: responses.RequestsMock, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """This function checks that a snapshot recorded with a token needs none to be read, and does not hold it."""
+    token = "made up+token/0123456789=="  # ruff: ignore[hardcoded-password-string] - made up
+    args = ("PT", "2020-01-01", "2020-01-02")
+    serve(api, lambda _query: (200, day_document(pd.Timestamp(args[1], tz="UTC"))))
+    folder = tmp_path / "snapshot"
+    monkeypatch.setenv("WRAPKIT_SNAPSHOT_DIR", str(folder))
+    monkeypatch.setenv("WRAPKIT_SNAPSHOT", "record")
+    recorded = EntsoeClient(token).day_ahead_prices(*args)
+    assert len(api.calls) == 1
+
+    monkeypatch.setenv("WRAPKIT_SNAPSHOT", "replay")
+    monkeypatch.delenv("ENTSOE_API_TOKEN", raising=False)
+    assert EntsoeClient().day_ahead_prices(*args).equals(recorded)
+    assert EntsoeClient(token).day_ahead_prices(*args).equals(recorded)
+    assert len(api.calls) == 1
+    files = [path for path in folder.rglob("*") if path.is_file()]
+    assert files
+    for path in files:
+        stored = path.name.encode() + path.read_bytes()
+        for form in (token, token[:12], token[-12:]):
+            assert form.encode() not in stored
+            assert urllib.parse.quote(form, safe="").encode() not in stored
+            assert urllib.parse.quote_plus(form).encode() not in stored
+
+
+@pytest.mark.parametrize("status", [200, 400])
+def test_refusal_that_quotes_the_request_hides_the_token(
+    api: responses.RequestsMock, status: int
+) -> None:
+    """This function checks that a token quoted in the service's text is not in the error or its chain."""
+    token = "made up+token/0123456789=="  # ruff: ignore[hardcoded-password-string] - made up
+    encoded = urllib.parse.quote_plus(token)
+    body = acknowledgement(f"Bad request {token}, securityToken={encoded}")
+    serve(api, lambda _query: (status, body))
+    client = EntsoeClient(token)
+    with pytest.raises(EntsoeError, match="Bad request") as info:
+        client.day_ahead_prices("FR", "2020-01-01", "2020-01-02")
+    shown = "".join(traceback.format_exception(info.value))
+    assert token not in shown
+    assert encoded not in shown
+
+
+@pytest.mark.parametrize("status", [200, 400, 404])
+def test_snapshot_of_an_answer_that_quotes_the_token_hides_it(
+    api: responses.RequestsMock,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    status: int,
+) -> None:
+    """This function checks what the required wrapkit version ensures: versions before 0.11.6 store such a token."""
+    token = "made up+token/0123456789=="  # ruff: ignore[hardcoded-password-string] - made up
+    encoded = [
+        urllib.parse.quote_plus(token),
+        urllib.parse.quote(token),
+        urllib.parse.quote(token, safe=""),
+    ]
+    # The token has no capital letters, so this changes only %2B to %2b and the like.
+    forms = [token, *encoded, *(form.lower() for form in encoded)]
+    serve(api, lambda _query: (status, acknowledgement(" | ".join(forms))))
+    monkeypatch.setenv("WRAPKIT_SNAPSHOT_DIR", str(tmp_path))
+    monkeypatch.setenv("WRAPKIT_SNAPSHOT", "record")
+    with pytest.raises(EntsoeError) as info:
+        EntsoeClient(token).day_ahead_prices("FR", "2020-01-01", "2020-01-02")
+    files = [path for path in tmp_path.rglob("*") if path.is_file()]
+    assert files
+    stored = "".join(path.read_text(encoding="utf-8") for path in files)
+    shown = "".join(traceback.format_exception(info.value))
+    for form in forms:
+        assert form not in stored
+        assert form not in shown
 
 
 def test_local_time_zone(fake_api: list[dict[str, str]]) -> None:
@@ -330,6 +453,113 @@ def test_unregistered_request_never_leaves(api: responses.RequestsMock) -> None:
 def test_end_bound(end: str | pd.Timestamp, bound: str) -> None:
     """This function checks that a period end runs to the start of the next period and instants are kept."""
     assert client_module._end_utc(end) == pd.Timestamp(bound, tz="UTC")
+
+
+@pytest.mark.parametrize(
+    "label", ["2025", 2025, np.int64(2025)], ids=["text", "number", "numpy"]
+)
+def test_year_as_a_number(
+    fake_api: list[dict[str, str]],
+    label: Any,  # ruff: ignore[any-type] - dates of several types
+) -> None:
+    """This function checks that the number 2025 is the year: pandas reads it as nanoseconds since 1970."""
+    EntsoeClient(FAKE_TOKEN).day_ahead_prices("FR", label, label)
+    assert [(c["periodStart"], c["periodEnd"]) for c in fake_api] == [
+        ("202501010000", "202601010000")
+    ]
+
+
+@pytest.mark.parametrize(
+    "label",
+    [
+        "01/11/2026",
+        "1.11.2026",
+        "01-11-2026 12:00",
+        "01/11/26",
+        "Nov 26",
+        "12:00",
+        "06.2024",
+        2024.1,
+        np.float64(2024.1),
+        pd.NaT,
+        None,
+    ],
+)
+def test_unclear_dates_are_refused(
+    fake_api: list[dict[str, str]],
+    label: Any,  # ruff: ignore[any-type] - dates of several types
+) -> None:
+    """This function checks that a date with two readings, or without a clear year, raises before any request."""
+    client = EntsoeClient(FAKE_TOKEN)
+    for start, end in ((label, "2027"), ("2020", label)):
+        with pytest.raises(ValueError, match="Cannot tell which date"):
+            client.day_ahead_prices("FR", start, end)
+    assert not fake_api
+
+
+@pytest.mark.parametrize(
+    "label",
+    [
+        "25/12/2026",
+        "12/25/2026",
+        "25.12.2026",
+        "2026/12/25",
+        "20261225",
+        20261225,
+        "25 Dec 2026",
+        dt.date(2026, 12, 25),
+        dt.datetime(2026, 12, 25, tzinfo=dt.UTC),
+        np.datetime64("2026-12-25"),
+    ],
+)
+def test_dates_with_one_reading_are_accepted(
+    label: Any,  # ruff: ignore[any-type] - dates of several types
+) -> None:
+    """This function checks that a day whose figures allow one date only is read as that day, also as an end."""
+    day = pd.Timestamp("2026-12-25", tz="UTC")
+    assert client_module._utc(label) == day
+    assert client_module._end_utc(label) == day
+
+
+@pytest.mark.parametrize(
+    ("label", "handed_on"),
+    [
+        ("25/12/2026", "2026-12-25"),
+        ("12/25/2026", "2026-12-25"),
+        ("5.5.2026", "2026-05-05"),
+        ("25-12-2026 14:30", "2026-12-25 14:30"),
+        ("2026-12-25", "2026-12-25"),
+        ("12/2026", "12/2026"),
+    ],
+)
+def test_wrapkit_gets_days_with_the_year_first(
+    monkeypatch: pytest.MonkeyPatch, label: str, handed_on: str
+) -> None:
+    """This function checks that a day in figures reaches wrapkit's readers in ISO form, whatever they accept."""
+    seen: list[str] = []
+
+    def read(text: str) -> pd.Timestamp:
+        seen.append(text)
+        return pd.Timestamp("2026-01-01")
+
+    monkeypatch.setattr(client_module, "period_start", read)
+    monkeypatch.setattr(client_module, "period_end", read)
+    client_module._utc(label)
+    client_module._end_utc(label)
+    assert seen == [handed_on, handed_on]
+
+
+@pytest.mark.parametrize("label", ["31/02/2026", "25/13/2026", "2026-13", "nonsense"])
+def test_dates_that_do_not_exist_are_refused(label: str) -> None:
+    """This function checks that text that is no date raises the package's own message, also as an end."""
+    for read in (client_module._utc, client_module._end_utc):
+        with pytest.raises(ValueError, match=f"Cannot tell which date '{label}' is"):
+            read(label)
+
+
+def test_day_with_the_same_figures_is_clear() -> None:
+    """This function checks that ``05/05/2026`` is accepted, as both readings are the same day."""
+    assert client_module._utc("05/05/2026") == pd.Timestamp("2026-05-05", tz="UTC")
 
 
 @pytest.mark.parametrize("start", ["202406", "2024-06"])

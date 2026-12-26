@@ -5,6 +5,7 @@ from __future__ import annotations  # For postponed evaluation of annotations
 import logging  # For the captured log level
 import sys  # For hiding polars from imports
 from pathlib import Path  # For file paths
+from typing import TYPE_CHECKING  # For imports needed only by the type checker
 
 import pandas as pd  # For the expected types and values
 import pytest  # For fixtures, skips and parametrisation
@@ -12,11 +13,18 @@ from wrapkit.incremental import SchemaChangeError  # For the shape-change error
 
 from fakes import (
     FAKE_TOKEN,  # For the dummy token
+    document,  # For wrapping time series in a document
+    period,  # For building periods
+    serve,  # For answering the API's GETs
+    time_series,  # For building time series
 )
 from pyentsoe import (
     EntsoeClient,  # For the client under test
 )
 from pyentsoe._frames import finish_tidy  # For the tidy helper  # ruff: ignore[import-private-name] - tests exercise the helper directly
+
+if TYPE_CHECKING:
+    import responses  # For the HTTP mock's type
 
 # -- tidy, polars, parquet and incremental updates ------------------------
 
@@ -80,6 +88,33 @@ def test_plain_prices_in_euros_do_not_warn(
     """This function checks that a range published in euros gives no warning (pytest would raise it)."""
     prices = entsoe.day_ahead_prices("BG", "2026-01-01", "2026-06-01")
     assert list(prices) == [100.0] * 2
+
+
+@pytest.mark.parametrize("tidy", [False, True])
+def test_made_up_day_with_intraday_prices_only_is_not_stored(
+    api: responses.RequestsMock, entsoe: EntsoeClient, tmp_path: Path, *, tidy: bool
+) -> None:
+    """This function checks that no file gets intraday prices, and that the warning names the zone and the day."""
+    days = [("2026-11-26T00:00Z", "2026-11-27T00:00Z")]
+    days.append(("2026-11-27T00:00Z", "2026-11-28T00:00Z"))
+    xml = document(
+        time_series(period(*days[0], "PT15M", [(1, 100.0)]), contract="A01"),
+        *(
+            time_series(period(*day, "PT15M", [(1, 1.0)]), contract="A07", sequence=1)
+            for day in days
+        ),
+    )
+    serve(api, lambda _query: (200, xml))
+    args = ("ES", "2026-11-26", "2026-11-28")
+    message = "for ES from 2026-11-27 00:00 to 2026-11-28 00:00 UTC"
+    with pytest.warns(UserWarning, match=message) as caught:
+        entsoe.update_csv(tmp_path / "es.csv", *args, tidy=tidy)
+    assert [Path(w.filename).name for w in caught] == ["test_frames.py"]
+    with pytest.warns(UserWarning, match=message):
+        entsoe.to_parquet(tmp_path / "es.parquet", *args, tidy=tidy)
+    value = "value" if tidy else "price"
+    assert list(pd.read_csv(tmp_path / "es.csv")[value]) == [100.0] * 96
+    assert list(pd.read_parquet(tmp_path / "es.parquet")[value]) == [100.0] * 96
 
 
 def test_tidy_coerces_non_numeric_and_sorts() -> None:
@@ -243,6 +278,90 @@ def test_update_csv_matches_offsets_in_local_time(
     changed = entsoe.update_csv(path, *args, tz="Europe/Berlin")
     assert list(changed["price"]) == [40.0]
     assert len(pd.read_csv(path)) == 4
+
+
+def test_update_csv_with_a_code_in_another_case(
+    price_api: list[float], entsoe: EntsoeClient, tmp_path: Path
+) -> None:
+    """This function checks that the case of a code does not add every row a second time."""
+    path = tmp_path / "fr.csv"
+    args = ("2020-01-01", "2020-01-02")
+    entsoe.update_csv(path, "10YFR-RTE------C", *args, tidy=True)
+    before = path.read_bytes()
+    assert entsoe.update_csv(path, "10yfr-rte------c", *args, tidy=True).empty
+    assert path.read_bytes() == before
+
+
+def test_file_with_a_lower_case_code_is_refused_until_repaired(
+    price_api: list[float], entsoe: EntsoeClient, tmp_path: Path
+) -> None:
+    """This function checks a file written before the fix, then the repair that the changelog gives."""
+    path = tmp_path / "fr.csv"
+    args = ("10yfr-rte------c", "2020-01-01", "2020-01-02")
+    entsoe.update_csv(path, *args, tidy=True)
+    rows = path.read_text(encoding="utf-8").splitlines(keepends=True)
+    lower = [row.replace("10YFR-RTE------C", args[0]) for row in rows[1:]]
+    path.write_text("".join([*rows, *lower]), encoding="utf-8", newline="")
+    before = path.read_bytes()
+    with pytest.raises(ValueError, match=r"10yfr-rte------c.*10YFR-RTE------C"):
+        entsoe.update_csv(path, *args, tidy=True)
+    with pytest.raises(ValueError, match=r"10yfr-rte------c.*10YFR-RTE------C"):
+        entsoe.new_observations(path, *args, tidy=True)
+    assert path.read_bytes() == before
+
+    table = pd.read_csv(path, dtype=str, keep_default_na=False)
+    table["area"] = table["area"].str.upper()
+    table = table.drop_duplicates(["date", "area"], keep="last")
+    table = table.sort_values(["area", "date"])
+    table.to_csv(path, index=False, lineterminator="\n")
+    assert path.read_text(encoding="utf-8").splitlines(keepends=True) == rows
+    assert entsoe.update_csv(path, *args, tidy=True).empty
+    assert len(pd.read_csv(path)) == len(rows) - 1
+
+
+@pytest.mark.parametrize("tidy", [False, True])
+def test_made_up_file_with_intraday_quarter_hours_is_refused(
+    api: responses.RequestsMock, entsoe: EntsoeClient, tmp_path: Path, *, tidy: bool
+) -> None:
+    """This function checks a file in which version 0.4.0 stored intraday prices beside hourly day-ahead ones."""
+    day = ("2025-09-20T00:00Z", "2025-09-21T00:00Z")
+    intraday = period(*day, "PT15M", [(1, 1.0)])
+    answers = [
+        document(time_series(intraday, contract="A01")),  # what 0.4.0 made of it
+        document(
+            time_series(period(*day, "PT60M", [(1, 100.0)]), contract="A01"),
+            time_series(intraday, contract="A07", sequence=1),
+        ),
+    ]
+    serve(api, lambda _query: (200, answers[0]))
+    path = tmp_path / "es.csv"
+    args = ("ES", "2025-09-20", "2025-09-21")
+    stored = entsoe.update_csv(path, *args, tidy=tidy)
+    before = path.read_bytes()
+    answers.pop(0)
+    message = "has prices within hours .* the first at 2025-09-20 00:15 UTC"
+    with pytest.raises(ValueError, match=message):
+        entsoe.update_csv(path, *args, tidy=tidy)
+    for existing in (path, stored):
+        with pytest.raises(ValueError, match=message):
+            entsoe.new_observations(existing, *args, tidy=tidy)
+    assert path.read_bytes() == before
+    if tidy:  # another zone in the same file is not concerned
+        assert len(entsoe.update_csv(path, "PT", *args[1:], tidy=True)) == 24
+
+
+def test_update_csv_with_an_end_within_an_hour(
+    api: responses.RequestsMock, entsoe: EntsoeClient, tmp_path: Path
+) -> None:
+    """This function checks that a second, shorter range of quarter hours keeps the stored rows after it."""
+    day = ("2026-01-01T00:00Z", "2026-01-02T00:00Z")
+    xml = document(time_series(period(*day, "PT15M", [(1, 1.0)]), contract="A01"))
+    serve(api, lambda _query: (200, xml))
+    path = tmp_path / "es.csv"
+    entsoe.update_csv(path, "ES", "2026-01-01", "2026-01-02")
+    before = path.read_bytes()
+    assert entsoe.update_csv(path, "ES", "2026-01-01", "2026-01-01 10:15").empty
+    assert path.read_bytes() == before
 
 
 def test_update_csv_refuses_the_other_shape(

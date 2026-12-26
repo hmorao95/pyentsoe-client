@@ -33,7 +33,7 @@ class EntsoeHTTPError(EntsoeError):
 
 
 class NoMatchingDataError(EntsoeError):
-    """This class signals that the API has no data for the query (acknowledgement reason code 999)."""
+    """This class signals that the API has no data for the query (it answers "no matching data")."""
 
 
 class EntsoeRateLimitError(EntsoeHTTPError):

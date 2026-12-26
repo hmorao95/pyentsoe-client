@@ -54,9 +54,12 @@ def document(*series: str) -> bytes:
 
 
 def time_series(
-    *periods: str, sequence: int | None = None, currency: str | None = None
+    *periods: str,
+    sequence: int | None = None,
+    currency: str | None = None,
+    contract: str | None = None,
 ) -> str:
-    """This function builds a ``<TimeSeries>``, optionally with a classification sequence and a currency."""
+    """This function builds a ``<TimeSeries>``, optionally with a contract type, a sequence and a currency."""
     seq = (
         ""
         if sequence is None
@@ -65,18 +68,42 @@ def time_series(
     )
     if currency is not None:
         seq += f"<currency_Unit.name>{currency}</currency_Unit.name>"
+    if contract is not None:
+        seq += (
+            f"<contract_MarketAgreement.type>{contract}</contract_MarketAgreement.type>"
+        )
     return f"<TimeSeries>{seq}<curveType>A03</curveType>{''.join(periods)}</TimeSeries>"
 
 
-ACK_999 = (
-    b'<Acknowledgement_MarketDocument xmlns="urn:iec62325.351:tc57wg16:451-1:'
-    b'acknowledgementdocument:7:0"><Reason><code>999</code>'
-    b"<text>No matching data found</text></Reason></Acknowledgement_MarketDocument>"
-)
-ACK_OTHER = (
-    b"<Acknowledgement_MarketDocument><Reason><code>B11</code>"
-    b"<text>Bad domain</text></Reason></Acknowledgement_MarketDocument>"
-)
+def acknowledgement(text: str | None, code: str = "999") -> bytes:
+    """This function builds the API's error document, with a reason text unless it is ``None``."""
+    shown = "" if text is None else f"<text>{text}</text>"
+    return (
+        '<Acknowledgement_MarketDocument xmlns="urn:iec62325.351:tc57wg16:451-1:'
+        f'acknowledgementdocument:7:0"><Reason><code>{code}</code>{shown}</Reason>'
+        "</Acknowledgement_MarketDocument>"
+    ).encode()
+
+
+ACK_999 = acknowledgement("No matching data found")
+ACK_OTHER = acknowledgement("Bad domain", code="B11")
+
+#: Refusals of the service on record. They carry the reason code of an empty
+#: answer, 999, and differ from it only in their text.
+REFUSALS = {
+    "outage of January 2026": (
+        "\nThe combination of [DOCUMENT_TYPE=A44] is not valid, or the requested data "
+        "is not allowed to be fetched via this service.\n"
+    ),
+    "too many series, November 2025": (
+        "The number of instances (365) exceeds the allowed maximum (100) for data "
+        "item ENERGY_PRICES."
+    ),
+    "period too long": (
+        "Provided time interval (2021-12-30T23:00Z[UTC] - 2023-01-01T23:00Z[UTC]) is "
+        "larger than maximum allowed period 'P1Y' for 'ENERGY_PRICES:XML' export."
+    ),
+}
 
 
 def day_document(start: pd.Timestamp) -> bytes:

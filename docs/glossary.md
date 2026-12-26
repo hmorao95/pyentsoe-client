@@ -23,10 +23,16 @@ classification sequence
   The number of an auction result within a document. When several cover the
   same hours, only sequence 1 is kept.
 
+contract type
+  The `contract_MarketAgreement.type` of a series: `A01` for a day-ahead auction,
+  `A07` for an intraday one. Series that name another type than `A01` are left out.
+
 reason code 999
-  The acknowledgement the API sends when it has no matching data. Inside a long
-  range the empty period is skipped; for a wholly empty range
-  {py:class}`~pyentsoe.NoMatchingDataError` is raised.
+  The code of the API's answer when it has no matching data, and also when it
+  refuses a request or has an outage; the text tells which. An empty year inside a
+  long range is skipped, and for a wholly empty range
+  {py:class}`~pyentsoe.NoMatchingDataError` is raised. Any other text raises
+  {py:class}`~pyentsoe.EntsoeError`.
 
 DE_SPLICED
   The German series joined across the 2018 bidding-zone split: DE-AT-LU before

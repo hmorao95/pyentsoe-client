@@ -7,6 +7,131 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+### Security
+
+- wrapkit 0.11.6 or later is now required; before, any 0.11 version was accepted. A
+  snapshot recorded with `WRAPKIT_SNAPSHOT=record` holds every answer, errors
+  included. If the service quotes the request in an answer, wrapkit 0.11.0 to 0.11.2
+  store the token with it in clear. Versions 0.11.3 to 0.11.5 mask it as it was sent,
+  but not in every URL-encoded form, in snapshots and in error messages; that concerns
+  only tokens with signs such as `+`, `/` or `=`. No answer of ENTSO-E that quotes the
+  token is known. Before sharing a snapshot recorded with an earlier version, search
+  its files for your token.
+
+### Fixed
+
+- Prices of an intraday auction could be returned and stored as day-ahead prices.
+  For some zones the answer lists the intraday auctions beside the day-ahead one,
+  and the client did not look at the contract type of each series. It now returns
+  a series only if it is a day-ahead one (`A01`) or names no contract type. ENTSO-E's
+  API documentation names two types for this document: `A01` for day-ahead and `A07`
+  for intraday. A day with intraday prices only is missing, and a `UserWarning` names
+  it.
+  Every version up to 0.4.0 has this fault, but ordinary days came out right: in
+  the answers looked at (Spain on 1 June and on 26 and 27 November 2026, the Czech
+  Republic on 2 December 2026) the day-ahead series comes first and has the same
+  quarter-hour steps. It takes a day without its day-ahead series, another order,
+  or hourly day-ahead prices beside quarter-hour intraday ones to get a wrong
+  price. None of these was seen in an answer for these zones.
+  A file that an earlier version filled in that last case has intraday prices at a
+  quarter past, half past and a quarter to the hour. An update would correct the price
+  on the hour and keep those three, so `update_csv` and `new_observations` refuse the
+  file with a `ValueError`. See "Stored files" below.
+- A refusal or an outage of the service could pass for "no data". The reason code of
+  an empty answer, 999, also came with "The number of instances (365) exceeds the
+  allowed maximum (100)" in November 2025 and with "The combination of
+  [DOCUMENT_TYPE=A44] is not valid" on 13 January 2026. A year answered like that was
+  left out of a long download without a word, and a single year raised
+  `NoMatchingDataError` without the service's text. Only the text "no matching data"
+  now means no data. Everything else with this code, also without a text, raises
+  `EntsoeError` with the service's words, in which the token is masked. In a download
+  of several years a warning in the log names the year that failed; nothing is
+  returned or written, and the years fetched before it are not kept. See "Stored
+  files" below.
+- On the command line the month `2024.10` was read as the number 2024.1 and gave
+  January. Dates and zones are now taken as typed. `2024.1` is January, and
+  `2024-10`, `202410` and `2024` mean what they did. A file made with such a month
+  begins or ends in January instead of October: fetch it again.
+- A zone given as a code in lower case (`10yfr-rte------c`) was stored like that in
+  the `area` column of `tidy=True`. The next update with the code in upper case took
+  every row for a new one and stored it twice. Codes are now sent and stored in
+  upper case; a code stays a code, and a name stays a name. A file whose `area`
+  column still has lower-case codes would get every row twice at its next update, so
+  `update_csv` and `new_observations` refuse it with a `ValueError`. This repairs
+  it, also when both spellings are in it:
+
+  ```python
+  import pandas as pd
+
+  table = pd.read_csv("prices.csv", dtype=str, keep_default_na=False)
+  table["area"] = table["area"].str.upper()
+  table = table.drop_duplicates(["date", "area"], keep="last")
+  table = table.sort_values(["area", "date"])
+  table.to_csv("prices.csv", index=False, lineterminator="\n")
+  ```
+
+  Where both spellings had a row, fetch that range again with `update_csv`: it
+  overwrites a price that was revised in between.
+- `--out` wrote straight over an earlier file, so a write that failed halfway left a
+  cut file in its place. `--out` and `to_parquet` now write the new file in a folder
+  beside the target and move it over the old one once it is complete. The file keeps
+  its mode, a link keeps pointing to it, and other Windows accounts can read a
+  Parquet file as they can one written directly. A read-only or locked file is
+  refused before anything is fetched, and the command line reports a file that cannot
+  be written in one line.
+  Not corrected here: on Windows, with Python 3.12.4 or later, a CSV that
+  `update_csv` keeps can be opened only by the account that wrote it, administrators
+  and the system. wrapkit, which writes it, does this up to version 0.11.9. The data
+  in the file are right, and `icacls FILE /reset` gives it the rights of its folder
+  until the next update.
+- A wrapkit snapshot recorded with a token can be replayed without one. The client
+  asked for a token first, although a replay sends nothing.
+- `start=2025`, a number, was read as 1 January 1970. A whole number now means what
+  its text means. A decimal number raises `ValueError`, since 2024.10 is the same
+  number as 2024.1.
+- `01/11/2026` was read as 11 January, while `25/12/2026` was read as 25 December.
+  A day whose figures can be read day first or month first now raises `ValueError`,
+  and so do figures without a year in four digits (`26-11-01`, `Nov 26`, `12:00`).
+  Days with one reading are accepted as before.
+
+### Changed
+
+- The README says to keep one CSV per bidding zone, or to use `tidy=True` for several
+  zones in one file. The default shape does not name the zone, so updating a file
+  with a second zone replaces the prices of the first. If that happened, fetch the
+  whole range again for the right zone.
+- The lock file for development moves to wrapkit 0.11.8.
+
+### Stored files
+
+- **Spain (`ES`), and the Czech Republic by its code `10YCZ-CEPS-----N`.** Check these
+  first, because intraday auctions were seen in their answers. Not every zone was
+  looked at; answers for Austria, France and Germany-Luxembourg (May 2025) and for the
+  Netherlands (2020 to 2024) list none. No file with a wrong price is known. It is
+  likely, but not proven, that Spanish files are touched in the last three weeks or so
+  before 1 October 2025.
+  Before that day the day-ahead prices of both zones were hourly, so a price at a
+  quarter past, half past or a quarter to the hour is an intraday price. This prints
+  such rows (in a tidy file the column is `date`):
+
+  ```python
+  import pandas as pd
+
+  table = pd.read_csv("es.csv")
+  times = pd.to_datetime(table["time"], utc=True)
+  print(table[(times < "2025-09-30T22:00Z") & (times.dt.minute != 0)])
+  ```
+
+  If it prints any, delete the file and fetch the whole range again. From
+  1 October 2025 on both auctions have quarter-hour prices and nothing in the file
+  tells them apart. To be sure, fetch the range under a new name and compare. An update
+  overwrites the prices of the days that have day-ahead ones. It keeps those of a day
+  for which the `UserWarning` says that there are none.
+- **Files that cover several years**, of any zone: a whole calendar year (UTC)
+  missing between two others is the sign of a refusal that was taken for "no data".
+  `update_csv` over that year fills it. The refusals on record are older than the
+  first version of this package, so such a file is unlikely.
+
 ## [0.4.0] - 2026-12-24
 
 ### Fixed

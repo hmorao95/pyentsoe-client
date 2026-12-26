@@ -5,7 +5,8 @@ The client's data methods call :func:`finish_tidy` and :func:`as_polars` at the
 end, and :meth:`~pyentsoe.EntsoeClient.update_csv` and
 :meth:`~pyentsoe.EntsoeClient.new_observations` are thin wrappers over
 :func:`update_csv_file` and :func:`new_rows`. The tidy shape, polars conversion
-and file writing come from ``wrapkit``, shared with the other API wrappers.
+and CSV updates come from ``wrapkit``, shared with the other API wrappers;
+:func:`replace_file` writes the other files.
 
 :func:`new_rows` keeps its own comparison here: the default shape's ``time``
 key is timezone-aware, so stored and fresh rows are compared in UTC, which
@@ -17,6 +18,9 @@ every run.
 
 from __future__ import annotations  # For postponed evaluation of annotations
 
+import os  # For telling Windows from other systems
+import secrets  # For a folder name that is not in use
+import shutil  # For the file mode and for removing the folder
 from pathlib import Path  # For the Parquet and CSV paths
 from typing import TYPE_CHECKING  # For imports needed only by the type checker
 
@@ -24,11 +28,13 @@ import pandas as pd  # For the frames read, compared and written
 from wrapkit.frames import as_polars as _as_polars  # For the polars conversion
 from wrapkit.frames import tidy_frame  # For the shared tidy layout
 from wrapkit.incremental import update_frame  # For updating a stored CSV in one call
-from wrapkit.io import write_frame  # For writing the Parquet file
 from wrapkit.log import package_logger  # For the package's logger
 
 if TYPE_CHECKING:
-    from collections.abc import Hashable  # For the key-column dtype map's type
+    from collections.abc import (
+        Callable,  # For the type of the writers
+        Hashable,  # For the key-column dtype map's type
+    )
 
     import polars as pl  # For the polars return type
 
@@ -64,6 +70,66 @@ def as_polars(frame: pd.DataFrame) -> pl.DataFrame:
     return _as_polars(frame, _DIST)
 
 
+def check_writable(path: Path) -> None:
+    """
+    This function refuses a read-only or locked file, or a folder, as a destination.
+
+    It is called before a download, so that the prices are not fetched in vain.
+    A file that does not exist yet, and a device such as ``/dev/stdout``, pass.
+
+    Args:
+        path (Path): The file to be written.
+    """
+    if path.is_file() or path.is_dir():
+        with path.open("ab"):
+            pass
+
+
+def replace_file(path: Path, write: Callable[[Path], object]) -> None:
+    """
+    This function lets ``write`` make a new file and moves it to ``path`` once it is complete.
+
+    A write that fails halfway (a full disk, a stopped program) so leaves an
+    earlier file of that name as it was. As when a file is written in place, an
+    existing one keeps its mode, a read-only or locked one is refused, the file
+    a link points to is the one replaced, and a device such as ``/dev/stdout`` is
+    written directly.
+
+    The new file lies in a folder of its own beside ``path``, under the same
+    name, from which pandas infers a compression. The folder is not made with
+    ``tempfile``: on Windows a file moved out of such a folder stays closed to
+    other accounts, and where no file may be added ``tempfile`` tries names
+    without end.
+
+    Args:
+        path (Path): The destination.
+        write (Callable[[Path], object]): Writes the file to the path it is given.
+
+    Raises:
+        OSError: If the folder of ``path`` does not exist or takes no new file,
+            or ``path`` may not be written.
+    """
+    if path.exists() and not path.is_file():
+        write(path)
+        return
+    target = path.resolve() if path.is_symlink() else path
+    if not target.parent.is_dir():
+        msg = f"Cannot save file into a non-existent directory: '{target.parent}'"
+        raise OSError(msg)
+    check_writable(target)
+    folder = target.with_name(f".pyentsoe-{secrets.token_hex(8)}")
+    # On Windows the mode 0o700 would make the folder private, as tempfile does.
+    folder.mkdir(mode=0o777 if os.name == "nt" else 0o700)
+    try:
+        draft = folder / path.name
+        write(draft)
+        if target.exists():
+            shutil.copymode(target, draft)
+        draft.replace(target)
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
 def write_parquet(frame: pd.DataFrame, path: str | Path) -> Path:
     """
     This function writes a frame to Parquet without its index and logs the row count.
@@ -75,9 +141,10 @@ def write_parquet(frame: pd.DataFrame, path: str | Path) -> Path:
     Returns:
         Path: The path that was written.
     """
-    written = write_frame(frame, path, "parquet")
-    _log.info("Wrote %d rows to %s", len(frame), written)
-    return written
+    path = Path(path)
+    replace_file(path, lambda draft: frame.to_parquet(draft, index=False))
+    _log.info("Wrote %d rows to %s", len(frame), path)
+    return path
 
 
 # -- incremental updates ----------------------------------------------------
@@ -227,6 +294,70 @@ def select_new(
     return fresh[selected.to_numpy()].reset_index(drop=True)
 
 
+def _check_area_case(stored: pd.DataFrame, fresh: pd.DataFrame) -> None:
+    """
+    This function refuses an extract that spells the fetched zone in another case.
+
+    Up to version 0.4.0 the ``area`` column kept a code as typed, so a file may
+    hold ``10yfr-rte------c``. The zone is part of a row's key: every fetched
+    row would count as new and be stored a second time.
+
+    Args:
+        stored (pd.DataFrame): The prior extract, or its ``area`` column alone.
+        fresh (pd.DataFrame): The freshly fetched frame.
+
+    Raises:
+        ValueError: If a stored zone differs from the fetched one in case only.
+    """
+    if "area" not in stored or "area" not in fresh:
+        return
+    zones = set(fresh["area"])
+    for area in stored["area"].dropna().astype(str).unique():
+        if area not in zones and area.upper() in zones:
+            msg = (
+                f"The existing extract spells the area {area!r}, and it is now "
+                f"{area.upper()!r}. Write its area column in upper case, or delete "
+                "the file and fetch it again."
+            )
+            raise ValueError(msg)
+
+
+def _check_quarter_hours(stored: pd.DataFrame, fresh: pd.DataFrame) -> None:
+    """
+    This function refuses an extract with quarter-hour prices in hours whose fetched price is hourly.
+
+    Up to version 0.4.0 prices of an intraday auction could be stored as
+    day-ahead prices. An update would replace the one on the hour and keep the
+    others. Times after the last fetched one are left alone: a range that ends
+    at 10:15 has the price of 10:00 and not that of 10:15.
+
+    Args:
+        stored (pd.DataFrame): The prior extract, or its time and ``area`` columns.
+        fresh (pd.DataFrame): The freshly fetched frame.
+
+    Raises:
+        ValueError: If a stored time lies between two fetched hourly prices.
+    """
+    column = "date" if "date" in fresh else "time"
+    if column not in stored or column not in fresh:
+        return
+    if "area" in stored and "area" in fresh:
+        stored = stored[stored["area"].isin(fresh["area"])]
+    new = pd.DatetimeIndex(pd.to_datetime(fresh[column], utc=True))
+    old = pd.DatetimeIndex(
+        pd.to_datetime(stored[column], utc=True, format="ISO8601", errors="coerce")
+    )
+    extra = old[~old.isin(new) & old.floor("h").isin(new) & (old < new.max())]
+    if len(extra):
+        msg = (
+            "The existing extract has prices within hours whose day-ahead price is "
+            f"hourly, the first at {extra.min():%Y-%m-%d %H:%M} UTC. Version 0.4.0 and "
+            "earlier could store intraday prices there. Delete the file and fetch the "
+            "whole range again."
+        )
+        raise ValueError(msg)
+
+
 def new_rows(
     existing: pd.DataFrame | str | Path,
     fresh: pd.DataFrame,
@@ -245,6 +376,8 @@ def new_rows(
         pd.DataFrame: The new (and revised) rows.
     """
     prior = read_existing(existing, fresh)
+    _check_area_case(prior, fresh)
+    _check_quarter_hours(prior, fresh)
     new = select_new(fresh, prior, include_revisions=include_revisions)
     _log.info("%d new/revised rows versus the existing extract", len(new))
     return new
@@ -280,6 +413,11 @@ def update_csv_file(path: str | Path, fresh: pd.DataFrame) -> pd.DataFrame:
         # A blank file holds no extract; wrapkit reads a zero-byte file as a
         # first run.
         path.write_bytes(b"")
+    if path.exists() and path.stat().st_size:
+        columns = {"area", "date", "time"}
+        stored = pd.read_csv(path, usecols=lambda name: name in columns, dtype=str)
+        _check_area_case(stored, fresh)
+        _check_quarter_hours(stored, fresh)
     keys = key_columns(fresh)
     dates = [k for k in keys if pd.api.types.is_datetime64_any_dtype(fresh[k])]
     order = [k for k in keys if k != "date"] + (["date"] if "date" in keys else [])

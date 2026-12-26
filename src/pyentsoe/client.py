@@ -13,11 +13,16 @@ Requests go through a :class:`requests.Session`, by way of wrapkit's
 
 from __future__ import annotations  # For postponed evaluation of annotations
 
+import contextlib  # For giving dates that cannot be read one message
 import dataclasses  # For copying the retry policy with new values
+import datetime as dt  # For recognising a date object
 import itertools  # For pairing the yearly chunk edges
 import math  # For an unbounded maximum wait
+import numbers  # For telling a year given as a number from a decimal one
 import os  # For the token in the environment
+import re  # For the pattern of a day in figures
 import urllib.parse  # For checking and splitting the base URL
+from pathlib import Path  # For the output paths
 from typing import (
     TYPE_CHECKING,  # For imports needed only by the type checker
     Any,  # For loose parameter and keyword types
@@ -39,13 +44,13 @@ from wrapkit.log import package_logger  # For the package's logger
 
 from pyentsoe._frames import as_polars as as_polars_frame  # For the polars conversion
 from pyentsoe._frames import (
+    check_writable,  # For refusing a Parquet file before a download
     finish_tidy,  # For the tidy layout
     new_rows,  # For the rows missing from an extract
     update_csv_file,  # For upserting into the CSV
     write_parquet,  # For writing the Parquet file
 )
 from pyentsoe.areas import (
-    AREAS,  # For telling zone names from EIC codes
     DE_LU_SPLIT,  # For the date of the German zone split
     lookup,  # For resolving a zone name or code
 )
@@ -63,7 +68,7 @@ from pyentsoe.parse import (
 )
 
 if TYPE_CHECKING:
-    from pathlib import Path  # For the output paths in annotations
+    from collections.abc import Callable  # For the type of the date readers
 
     import polars as pl  # For the polars return types
     from wrapkit.http import GiveUpEvent, RetryEvent  # For the retry hooks' event types
@@ -129,6 +134,88 @@ SPLICED_AREA = "DE_SPLICED"
 _log = package_logger("pyentsoe")
 
 
+# A day in figures with the year last, such as 01/11/2026.
+_YEAR_LAST = re.compile(r"(\d{1,2})[/. -](\d{1,2})[/. -](\d{4})(?!\d)")
+_MONTHS = 12
+
+# pandas reads some text, such as "06.2024", as a day in the year 1.
+_FIRST_YEAR = 1900
+
+
+def _unclear(value: object) -> bool:
+    """
+    This function tells whether a date can be read as more than one.
+
+    Args:
+        value (object): A ``start`` or ``end`` that is not a date object.
+
+    Returns:
+        bool: ``True`` for a day whose figures could be day or month first
+        (``01/11/2026``, but not ``25/12/2026`` or ``05/05/2026``), for figures
+        without a year in four digits (``01/11/26``, ``12:00``), and for a
+        decimal number: 2024.10 is the number 2024.1.
+    """
+    if isinstance(value, numbers.Real) and not isinstance(value, numbers.Integral):
+        return True
+    text = str(value).strip()
+    if not (figures := _YEAR_LAST.match(text)):
+        return bool(re.search(r"\d", text)) and not re.search(r"\d{4}", text)
+    first, second = int(figures[1]), int(figures[2])
+    return first != second and max(first, second) <= _MONTHS
+
+
+def _year_first(text: str) -> str:
+    """
+    This function writes a day in figures with the year last as ``2026-12-25``.
+
+    wrapkit's readers get the day in ISO form, so the result does not depend on
+    how the installed version reads other forms.
+
+    Args:
+        text (str): A date that :func:`_unclear` lets pass.
+
+    Returns:
+        str: The day in ISO form, with any time after it; other text unchanged.
+    """
+    if not (figures := _YEAR_LAST.match(text)):
+        return text
+    day, month = int(figures[1]), int(figures[2])
+    if month > _MONTHS:  # month first, as in 12/25/2026
+        day, month = month, day
+    return f"{figures[3]}-{month:02}-{day:02}{text[figures.end() :]}"
+
+
+def _instant(value: object, read: Callable[[str], pd.Timestamp]) -> pd.Timestamp:
+    """
+    This function returns a ``start`` or ``end`` argument as an instant in UTC.
+
+    Args:
+        value (object): A date object, or anything whose text is a date or a
+            period: the number 2025 is the year, as ``"2025"`` is.
+        read (Callable[[str], pd.Timestamp]): Reads the text of ``value``.
+
+    Returns:
+        pd.Timestamp: The instant, timezone-aware in UTC; naive input is read
+        as UTC.
+
+    Raises:
+        ValueError: If ``value`` is no date, or can be read as more than one.
+    """
+    stamp: pd.Timestamp | None = None
+    if isinstance(value, dt.date):  # a datetime or a Timestamp too
+        stamp = pd.Timestamp(value)
+    elif value is not None and not _unclear(value):
+        with contextlib.suppress(ValueError):  # the message below says what to write
+            stamp = read(_year_first(str(value).strip()))
+    if stamp is None or pd.isna(stamp) or stamp.year < _FIRST_YEAR:
+        msg = (
+            f"Cannot tell which date {value!r} is. Write a day as 2026-11-01, a month "
+            "as 2026-11, a quarter as 2026-Q4 and a year as 2026."
+        )
+        raise ValueError(msg)
+    return stamp.tz_localize("UTC") if stamp.tzinfo is None else stamp.tz_convert("UTC")
+
+
 def _utc(value: str | pd.Timestamp) -> pd.Timestamp:
     """
     This function returns a timestamp in UTC; naive input is read as UTC.
@@ -144,8 +231,7 @@ def _utc(value: str | pd.Timestamp) -> pd.Timestamp:
     Returns:
         pd.Timestamp: The same instant, timezone-aware in UTC.
     """
-    stamp = period_start(value) if isinstance(value, str) else pd.Timestamp(value)
-    return stamp.tz_localize("UTC") if stamp.tzinfo is None else stamp.tz_convert("UTC")
+    return _instant(value, period_start)
 
 
 def _end_utc(value: str | pd.Timestamp) -> pd.Timestamp:
@@ -164,7 +250,7 @@ def _end_utc(value: str | pd.Timestamp) -> pd.Timestamp:
     Returns:
         pd.Timestamp: The exclusive upper bound, timezone-aware in UTC.
     """
-    return _utc(period_end(value) if isinstance(value, str) else value)
+    return _instant(value, period_end)
 
 
 def _api_time(stamp: pd.Timestamp) -> str:
@@ -223,6 +309,10 @@ class EntsoeClient(BaseClient):
     error_class = EntsoeError
     key_env = TOKEN_ENV
     key_params = ("securityToken",)
+    missing_key_message = (
+        f"No ENTSO-E token. Pass token=... or set the {TOKEN_ENV} environment "
+        "variable (ask transparency@entsoe.eu for Restful API access)."
+    )
     # The answers are XML, read as bytes; their encoding is left alone.
     response_encoding = None
     # A caller's session keeps its own User-Agent; the session the client
@@ -385,15 +475,14 @@ class EntsoeClient(BaseClient):
             bytes: The response body.
 
         Raises:
-            EntsoeAuthError: If no token is set, or on HTTP 401.
+            EntsoeAuthError: If no token is set, or on HTTP 401. A client that
+                replays a wrapkit snapshot sends nothing and needs no token.
         """
-        if not self._api_key:
-            msg = (
-                f"No ENTSO-E token. Pass token=... or set the {TOKEN_ENV} environment "
-                "variable (ask transparency@entsoe.eu for Restful API access)."
-            )
-            raise EntsoeAuthError(msg)
-        query = {"securityToken": self._api_key, **params}
+        try:
+            token = self._require_key()
+        except EntsoeError as exc:
+            raise EntsoeAuthError(str(exc)) from None
+        query = {"securityToken": token, **params}
         resp = self._send("GET", self.base_url, params=query)
         return resp.content
 
@@ -519,8 +608,9 @@ class EntsoeClient(BaseClient):
             EntsoeAuthError: On HTTP 401.
             EntsoeRateLimitError: On HTTP 429 (the token is banned for about
                 10 minutes).
-            EntsoeHTTPError: On any other HTTP error, including a 400 whose
-                body is not an acknowledgement document.
+            EntsoeError: On a 400 whose body is an acknowledgement document,
+                with its text (:class:`NoMatchingDataError` for no data).
+            EntsoeHTTPError: On any other HTTP error.
         """
         del label
         status = resp.status_code
@@ -530,7 +620,11 @@ class EntsoeClient(BaseClient):
             msg = "ENTSO-E rejected the token (HTTP 401)."
             raise EntsoeAuthError(msg)
         if status == _HTTP_BAD_REQUEST and resp.content:
-            raise_for_acknowledgement(resp.content)
+            try:
+                raise_for_acknowledgement(resp.content)
+            except EntsoeError as exc:
+                exc.args = (self._mask(str(exc)),)  # its text may quote the request
+                raise
         if status == _HTTP_TOO_MANY:
             msg = (
                 "ENTSO-E returned HTTP 429: the token went over the limit of "
@@ -556,7 +650,8 @@ class EntsoeClient(BaseClient):
 
         Long ranges are split into yearly calls. Resolution follows the market:
         hourly until the 2025 switch to 15-minute products, 15-minute after.
-        Chunks with no data are skipped.
+        Chunks with no data are skipped. Any other error in a chunk is raised,
+        and the chunks fetched before it are lost.
 
         Args:
             area (str): A zone name from :data:`pyentsoe.AREAS` or an EIC code.
@@ -573,11 +668,12 @@ class EntsoeClient(BaseClient):
         Raises:
             ValueError: If ``end`` is not after ``start``.
             NoMatchingDataError: If every chunk is empty.
+            EntsoeError: If a chunk failed or was refused.
         """
         info = lookup(area)
-        # The name in the canonical case, so the tidy ``area`` key does not
+        # The name or code in upper case, so the tidy ``area`` key does not
         # depend on how the caller spelt it.
-        area = area.upper() if area.upper() in AREAS else area
+        area = area.upper()
         lo, hi = _utc(start), _end_utc(end)
         if hi <= lo:
             msg = "end must be after start"
@@ -593,7 +689,7 @@ class EntsoeClient(BaseClient):
                 "periodEnd": _api_time(chunk_hi),
             }
             try:
-                part = parse_price_table(self.raw(params))
+                part = parse_price_table(self.raw(params), area)
             except NoMatchingDataError:
                 _log.debug(
                     "%s: chunk %d of %d (%s to %s), no data",
@@ -604,6 +700,19 @@ class EntsoeClient(BaseClient):
                     chunk_hi.date(),
                 )
                 continue
+            except EntsoeError as exc:
+                exc.args = (self._mask(str(exc)),)  # its text may quote the request
+                if number > 1:
+                    _log.warning(
+                        "%s: chunk %d of %d (%s to %s) failed; the years fetched "
+                        "before it are not kept",
+                        area,
+                        number,
+                        len(chunks),
+                        chunk_lo.date(),
+                        chunk_hi.date(),
+                    )
+                raise
             _log.debug(
                 "%s: chunk %d of %d (%s to %s), %d prices",
                 area,
@@ -887,7 +996,9 @@ class EntsoeClient(BaseClient):
         This method fetches day-ahead prices and writes them to a Parquet file in one step.
 
         The default shape is written as ``time`` (tz-aware) and ``price``
-        columns; ``tidy=True`` writes the tidy columns.
+        columns; ``tidy=True`` writes the tidy columns. An existing file is
+        replaced once the new one is complete. A read-only or locked one raises
+        ``PermissionError`` before anything is fetched.
 
         Args:
             path (str | Path): Destination ``.parquet`` path.
@@ -901,6 +1012,7 @@ class EntsoeClient(BaseClient):
         Returns:
             Path: The path that was written.
         """
+        check_writable(Path(path))
         return write_parquet(self._frame(area, start, end, **kwargs), path)
 
     def new_observations(
@@ -954,7 +1066,9 @@ class EntsoeClient(BaseClient):
         the range again, upsert on the row key (timestamp, plus ``area`` in the
         tidy shape), overwrite revised prices, append new rows and keep stored
         rows outside the fetched range. If nothing changed the file is left
-        untouched.
+        untouched. Keep one file per bidding zone in the default shape, or use
+        ``tidy=True`` for several zones in one file: the default shape does not
+        name the zone, so a second one replaces the prices of the first.
 
         Args:
             path (str | Path): The CSV to create or update in place.

@@ -20,8 +20,9 @@ Layout:
     retries, day-ahead prices).
   - `parse.py`: XML parsing (`parse_prices`, acknowledgements, resolutions).
   - `areas.py`: bidding-zone names and EIC codes (`AREAS`, `lookup`).
-  - `_frames.py`: private helpers for the tidy/polars outputs, Parquet and
-    the incremental CSV updates (`update_csv`, `new_observations`). The
+  - `_frames.py`: private helpers for the tidy/polars outputs, the output
+    files (`replace_file`, not with `tempfile`: see its docstring) and the
+    incremental CSV updates (`update_csv`, `new_observations`). The
     incremental helpers are the wrapper's own: they compare the tz-aware
     `time` key in UTC.
   - `exceptions.py`: the `EntsoeError` hierarchy.
@@ -31,15 +32,17 @@ Layout:
     `__main__.py` enables `python -m pyentsoe`.
 - `tests/`: offline pytest suite (no API calls): one `test_<module>.py` per
   module, the canned XML and fake-API helpers in `fakes.py`, shared fixtures
-  in `conftest.py`.
+  in `conftest.py`. `test_writing.py` is about files written over earlier ones,
+  by `--out` and `to_parquet`.
 - `examples/`: runnable scripts; linted and type-checked like the package.
 - `outputs/`: default destination for CLI extracts (gitignored).
 
 Shared plumbing comes from [`wrapkit`](https://github.com/hmorao95/wrapkit),
-required from PyPI as `wrapkit>=0.11,<0.12` in `pyproject.toml`: the package
+required from PyPI as `wrapkit>=0.11.6,<0.12` in `pyproject.toml` (earlier 0.11
+versions can store the token in a snapshot): the package
 logger and token redaction, the client base class (`BaseClient`: session,
 User-Agent, timeout, throttle, retries), CLI logging and the `main()` runner,
-the tidy shape, polars conversion, file writing and the end-of-period rule. Fix
+the tidy shape, polars conversion, CSV updates and the end-of-period rule. Fix
 shared bugs there, release a new version, then raise the pin here.
 
 ## Setup
@@ -129,6 +132,13 @@ versions in `uv.lock` if it moved them past those.
 - **Date ranges**: `start`/`end` are inclusive periods. A date or timestamp
   `end` is the exclusive upper instant; a year, quarter or month `end` covers
   that whole period (`_end_utc`), so `--start 2023 --end 2023` is all of 2023.
+  A date with two readings raises `ValueError` (`_unclear`), and the command line
+  passes dates on as typed (`set_parse_fns`), or `2024.10` would be January.
+- **Day-ahead only**: series that name another contract type than `A01` are left
+  out in `parse_price_table`. The request does not ask for `A01`: a day with
+  intraday prices only could then no longer be told from an empty one. Files that
+  0.4.0 and earlier filled with intraday quarter hours are refused
+  (`_check_quarter_hours`), as an update would correct one price in four.
 - **Secrets**: the token comes only from the `ENTSOE_API_TOKEN` environment
   variable or the `EntsoeClient` constructor. It travels as the
   `securityToken` query parameter (`key_params`), so it is never logged,
@@ -210,9 +220,8 @@ versions in `uv.lock` if it moved them past those.
      **`uv.lock`** (`uv lock`);
   3. commit, push, wait for CI;
   4. `git tag -a vX.Y.Z` and `gh release create vX.Y.Z`.
-- Releases are **GitHub releases only**: a published release does **not**
-  publish to PyPI. The package is not on PyPI.
-  `.github/workflows/publish.yml` (uv build + `uv publish` via PyPI Trusted
-  Publishing, no token) runs only by hand (`workflow_dispatch`); run it on the
-  release tag so it re-checks that the tag, `pyproject`, `CITATION` and `__version__`
-  versions agree, after setting up the `pypi` environment and a trusted publisher.
+- Publishing a GitHub release uploads the package to
+  [PyPI](https://pypi.org/project/pyentsoe-client/), where a version cannot be
+  replaced. `.github/workflows/publish.yml` does it (uv build + `uv publish` via PyPI
+  Trusted Publishing, no token), after checking that the tag, `pyproject`, `CITATION`
+  and `__version__` versions agree. It has no manual trigger.
