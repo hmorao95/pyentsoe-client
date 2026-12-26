@@ -521,6 +521,41 @@ def test_dates_with_one_reading_are_accepted(
     assert client_module._end_utc(label) == day
 
 
+@pytest.mark.parametrize(
+    ("label", "handed_on"),
+    [
+        ("25/12/2026", "2026-12-25"),
+        ("12/25/2026", "2026-12-25"),
+        ("5.5.2026", "2026-05-05"),
+        ("25-12-2026 14:30", "2026-12-25 14:30"),
+        ("2026-12-25", "2026-12-25"),
+        ("12/2026", "12/2026"),
+    ],
+)
+def test_wrapkit_gets_days_with_the_year_first(
+    monkeypatch: pytest.MonkeyPatch, label: str, handed_on: str
+) -> None:
+    """This function checks that a day in figures reaches wrapkit's readers in ISO form, whatever they accept."""
+    seen: list[str] = []
+
+    def read(text: str) -> pd.Timestamp:
+        seen.append(text)
+        return pd.Timestamp("2026-01-01")
+
+    monkeypatch.setattr(client_module, "period_start", read)
+    monkeypatch.setattr(client_module, "period_end", read)
+    client_module._utc(label)
+    client_module._end_utc(label)
+    assert seen == [handed_on, handed_on]
+
+
+@pytest.mark.parametrize("label", ["31/02/2026", "25/13/2026"])
+def test_days_that_do_not_exist_are_refused(label: str) -> None:
+    """This function checks that a day in figures that is in no calendar raises ``ValueError``."""
+    with pytest.raises(ValueError, match="2026"):
+        client_module._utc(label)
+
+
 def test_day_with_the_same_figures_is_clear() -> None:
     """This function checks that ``05/05/2026`` is accepted, as both readings are the same day."""
     assert client_module._utc("05/05/2026") == pd.Timestamp("2026-05-05", tz="UTC")

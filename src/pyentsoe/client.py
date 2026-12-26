@@ -134,7 +134,7 @@ _log = package_logger("pyentsoe")
 
 
 # A day in figures with the year last, such as 01/11/2026.
-_YEAR_LAST = re.compile(r"(\d{1,2})[/. -](\d{1,2})[/. -]\d{4}(?!\d)")
+_YEAR_LAST = re.compile(r"(\d{1,2})[/. -](\d{1,2})[/. -](\d{4})(?!\d)")
 _MONTHS = 12
 
 # pandas reads some text, such as "06.2024", as a day in the year 1.
@@ -163,6 +163,27 @@ def _unclear(value: object) -> bool:
     return first != second and max(first, second) <= _MONTHS
 
 
+def _year_first(text: str) -> str:
+    """
+    This function writes a day in figures with the year last as ``2026-12-25``.
+
+    wrapkit's readers get the day in ISO form, so the result does not depend on
+    how the installed version reads other forms.
+
+    Args:
+        text (str): A date that :func:`_unclear` lets pass.
+
+    Returns:
+        str: The day in ISO form, with any time after it; other text unchanged.
+    """
+    if not (figures := _YEAR_LAST.match(text)):
+        return text
+    day, month = int(figures[1]), int(figures[2])
+    if month > _MONTHS:  # month first, as in 12/25/2026
+        day, month = month, day
+    return f"{figures[3]}-{month:02}-{day:02}{text[figures.end() :]}"
+
+
 def _instant(value: object, read: Callable[[str], pd.Timestamp]) -> pd.Timestamp:
     """
     This function returns a ``start`` or ``end`` argument as an instant in UTC.
@@ -183,7 +204,7 @@ def _instant(value: object, read: Callable[[str], pd.Timestamp]) -> pd.Timestamp
     if isinstance(value, dt.date):  # a datetime or a Timestamp too
         stamp = pd.Timestamp(value)
     elif value is not None and not _unclear(value):
-        stamp = read(str(value))
+        stamp = read(_year_first(str(value).strip()))
     if stamp is None or pd.isna(stamp) or stamp.year < _FIRST_YEAR:
         msg = (
             f"Cannot tell which date {value!r} is. Write a day as 2026-11-01, a month "
