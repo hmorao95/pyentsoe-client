@@ -336,9 +336,9 @@ def main() -> None:
     This function runs the Fire-generated command-line interface.
 
     An expected error (missing token, unknown area, empty range, HTTP failure, a
-    file that cannot be written) prints a concise ``Error: ...`` line and exits with code 1; the traceback
-    still goes to the log (shown with ``--log-level DEBUG`` and always written
-    to ``--log-file``). ``--tidy`` works before or after the command.
+    file that cannot be written) prints a concise ``Error: ...`` line and exits
+    with code 1; the traceback still goes to the log (shown with ``--log-level
+    DEBUG`` and always written to ``--log-file``). ``--tidy`` works before or after the command.
     """
     run(
         _Cli,

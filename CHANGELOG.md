@@ -19,7 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org).
   Republic on 2 December 2026) the day-ahead series comes first and has the same
   quarter-hour steps. It takes a day without its day-ahead series, another order,
   or hourly day-ahead prices beside quarter-hour intraday ones to get a wrong
-  price. None of these was seen in an answer for these zones.
+  price. None of these was seen in an answer for these zones. See "Stored files"
+  below.
 - A refusal or an outage of the service could pass for "no data". The reason code of
   an empty answer, 999, also came with "The number of instances (365) exceeds the
   allowed maximum (100)" in November 2025 and with "The combination of
@@ -29,10 +30,12 @@ and this project adheres to [Semantic Versioning](https://semver.org).
   now means no data. Everything else with this code, also without a text, raises
   `EntsoeError` with the service's words, in which the token is masked. In a download
   of several years a warning in the log names the year that failed; nothing is
-  returned or written, and the years fetched before it are not kept.
+  returned or written, and the years fetched before it are not kept. See "Stored
+  files" below.
 - On the command line the month `2024.10` was read as the number 2024.1 and gave
   January. Dates and zones are now taken as typed. `2024.1` is January, and
-  `2024-10`, `202410` and `2024` mean what they did.
+  `2024-10`, `202410` and `2024` mean what they did. A file made with such a month
+  begins or ends in January instead of October: fetch it again.
 - A zone given as a code in lower case (`10yfr-rte------c`) was stored like that in
   the `area` column of `tidy=True`. The next update with the code in upper case took
   every row for a new one and stored it twice. Codes are now sent and stored in
@@ -80,6 +83,23 @@ and this project adheres to [Semantic Versioning](https://semver.org).
   zones in one file. The default shape does not name the zone, so updating a file
   with a second zone replaces the prices of the first. If that happened, fetch the
   whole range again for the right zone.
+- The lock file for development moves to wrapkit 0.11.8. The supported range is
+  unchanged.
+
+### Stored files
+
+- **Spain (`ES`), and the Czech Republic by its code `10YCZ-CEPS-----N`.** These are
+  the zones for which intraday auctions were seen in the answers. For days before
+  1 October 2025, when their day-ahead prices were hourly, a price at a quarter past,
+  half past or a quarter to the hour is an intraday price. From that day on both
+  auctions have quarter-hour prices and nothing in the file tells them apart. To be
+  sure, fetch such a file again under a new name and compare. Do not update the old
+  one: `update_csv` overwrites prices but never removes the extra quarter hours.
+  It is likely, but not proven, that Spanish files are touched in the last three
+  weeks or so before 1 October 2025.
+- **Files that cover several years**, of any zone: a whole calendar year (UTC)
+  missing between two others is the sign of a refusal that was taken for "no data".
+  `update_csv` over that year fills it.
 
 ## [0.4.0] - 2026-12-24
 
