@@ -33,6 +33,25 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 - On the command line the month `2024.10` was read as the number 2024.1 and gave
   January. Dates and zones are now taken as typed. `2024.1` is January, and
   `2024-10`, `202410` and `2024` mean what they did.
+- A zone given as a code in lower case (`10yfr-rte------c`) was stored like that in
+  the `area` column of `tidy=True`. The next update with the code in upper case took
+  every row for a new one and stored it twice. Codes are now sent and stored in
+  upper case; a code stays a code, and a name stays a name. A file whose `area`
+  column still has lower-case codes would get every row twice at its next update, so
+  `update_csv` and `new_observations` refuse it with a `ValueError`. This repairs
+  it, also when both spellings are in it:
+
+  ```python
+  import pandas as pd
+
+  table = pd.read_csv("prices.csv", dtype=str, keep_default_na=False)
+  table["area"] = table["area"].str.upper()
+  table = table.drop_duplicates(["date", "area"], keep="last")
+  table.sort_values(["area", "date"]).to_csv("prices.csv", index=False)
+  ```
+
+  Where both spellings had a row, fetch that range again with `update_csv`: it
+  overwrites a price that was revised in between.
 - `start=2025`, a number, was read as 1 January 1970. A whole number now means what
   its text means. A decimal number raises `ValueError`, since 2024.10 is the same
   number as 2024.1.

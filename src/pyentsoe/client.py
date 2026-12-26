@@ -48,7 +48,6 @@ from pyentsoe._frames import (
     write_parquet,  # For writing the Parquet file
 )
 from pyentsoe.areas import (
-    AREAS,  # For telling zone names from EIC codes
     DE_LU_SPLIT,  # For the date of the German zone split
     lookup,  # For resolving a zone name or code
 )
@@ -645,9 +644,9 @@ class EntsoeClient(BaseClient):
             EntsoeError: If a chunk failed or was refused.
         """
         info = lookup(area)
-        # The name in the canonical case, so the tidy ``area`` key does not
+        # The name or code in upper case, so the tidy ``area`` key does not
         # depend on how the caller spelt it.
-        area = area.upper() if area.upper() in AREAS else area
+        area = area.upper()
         lo, hi = _utc(start), _end_utc(end)
         if hi <= lo:
             msg = "end must be after start"

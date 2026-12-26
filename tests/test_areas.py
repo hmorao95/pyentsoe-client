@@ -31,3 +31,17 @@ def test_lookup_ignores_case(fake_api: list[dict[str, str]]) -> None:
         "fr", "2020-01-01", "2020-01-02", tidy=True
     )
     assert set(frame["area"]) == {"FR"}
+
+
+@pytest.mark.parametrize("code", ["10YFR-RTE------C", "10YCZ-CEPS-----N"])
+def test_codes_are_upper_case_and_stay_codes(
+    fake_api: list[dict[str, str]], code: str
+) -> None:
+    """This function checks that a code typed in lower case, listed or not, is sent and stored in upper case."""
+    assert lookup(code.lower()) == lookup(code)
+    assert lookup(code).code == code
+    frame = EntsoeClient(FAKE_TOKEN, throttle=0).day_ahead_prices(
+        code.lower(), "2020-01-01", "2020-01-02", tidy=True
+    )
+    assert fake_api[0]["in_Domain"] == code
+    assert set(frame["area"]) == {code}

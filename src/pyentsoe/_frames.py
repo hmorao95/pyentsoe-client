@@ -227,6 +227,34 @@ def select_new(
     return fresh[selected.to_numpy()].reset_index(drop=True)
 
 
+def _check_area_case(stored: pd.DataFrame, fresh: pd.DataFrame) -> None:
+    """
+    This function refuses an extract that spells the fetched zone in another case.
+
+    Up to version 0.4.0 the ``area`` column kept a code as typed, so a file may
+    hold ``10yfr-rte------c``. The zone is part of a row's key: every fetched
+    row would count as new and be stored a second time.
+
+    Args:
+        stored (pd.DataFrame): The prior extract, or its ``area`` column alone.
+        fresh (pd.DataFrame): The freshly fetched frame.
+
+    Raises:
+        ValueError: If a stored zone differs from the fetched one in case only.
+    """
+    if "area" not in stored or "area" not in fresh:
+        return
+    zones = set(fresh["area"])
+    for area in stored["area"].dropna().astype(str).unique():
+        if area not in zones and area.upper() in zones:
+            msg = (
+                f"The existing extract spells the area {area!r}, and it is now "
+                f"{area.upper()!r}. Write its area column in upper case, or delete "
+                "the file and fetch it again."
+            )
+            raise ValueError(msg)
+
+
 def new_rows(
     existing: pd.DataFrame | str | Path,
     fresh: pd.DataFrame,
@@ -245,6 +273,7 @@ def new_rows(
         pd.DataFrame: The new (and revised) rows.
     """
     prior = read_existing(existing, fresh)
+    _check_area_case(prior, fresh)
     new = select_new(fresh, prior, include_revisions=include_revisions)
     _log.info("%d new/revised rows versus the existing extract", len(new))
     return new
@@ -280,6 +309,9 @@ def update_csv_file(path: str | Path, fresh: pd.DataFrame) -> pd.DataFrame:
         # A blank file holds no extract; wrapkit reads a zero-byte file as a
         # first run.
         path.write_bytes(b"")
+    if path.exists() and path.stat().st_size:
+        zone = pd.read_csv(path, usecols=lambda name: name == "area", dtype=str)
+        _check_area_case(zone, fresh)
     keys = key_columns(fresh)
     dates = [k for k in keys if pd.api.types.is_datetime64_any_dtype(fresh[k])]
     order = [k for k in keys if k != "date"] + (["date"] if "date" in keys else [])

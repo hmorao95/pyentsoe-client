@@ -280,6 +280,43 @@ def test_update_csv_matches_offsets_in_local_time(
     assert len(pd.read_csv(path)) == 4
 
 
+def test_update_csv_with_a_code_in_another_case(
+    price_api: list[float], entsoe: EntsoeClient, tmp_path: Path
+) -> None:
+    """This function checks that the case of a code does not add every row a second time."""
+    path = tmp_path / "fr.csv"
+    args = ("2020-01-01", "2020-01-02")
+    entsoe.update_csv(path, "10YFR-RTE------C", *args, tidy=True)
+    before = path.read_bytes()
+    assert entsoe.update_csv(path, "10yfr-rte------c", *args, tidy=True).empty
+    assert path.read_bytes() == before
+
+
+def test_file_with_a_lower_case_code_is_refused_until_repaired(
+    price_api: list[float], entsoe: EntsoeClient, tmp_path: Path
+) -> None:
+    """This function checks a file written before the fix, then the repair that the changelog gives."""
+    path = tmp_path / "fr.csv"
+    args = ("10yfr-rte------c", "2020-01-01", "2020-01-02")
+    entsoe.update_csv(path, *args, tidy=True)
+    rows = path.read_text(encoding="utf-8").splitlines(keepends=True)
+    lower = [row.replace("10YFR-RTE------C", args[0]) for row in rows[1:]]
+    path.write_text("".join([*rows, *lower]), encoding="utf-8", newline="")
+    before = path.read_bytes()
+    with pytest.raises(ValueError, match=r"10yfr-rte------c.*10YFR-RTE------C"):
+        entsoe.update_csv(path, *args, tidy=True)
+    with pytest.raises(ValueError, match=r"10yfr-rte------c.*10YFR-RTE------C"):
+        entsoe.new_observations(path, *args, tidy=True)
+    assert path.read_bytes() == before
+
+    table = pd.read_csv(path, dtype=str, keep_default_na=False)
+    table["area"] = table["area"].str.upper()
+    table = table.drop_duplicates(["date", "area"], keep="last")
+    table.sort_values(["area", "date"]).to_csv(path, index=False)
+    assert entsoe.update_csv(path, *args, tidy=True).empty
+    assert len(pd.read_csv(path)) == len(rows) - 1
+
+
 def test_update_csv_refuses_the_other_shape(
     price_api: list[float], entsoe: EntsoeClient, tmp_path: Path
 ) -> None:

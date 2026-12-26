@@ -75,8 +75,8 @@ def lookup(area: str) -> Area:
     This function returns the :class:`Area` for a name such as ``"FR"`` or a raw EIC code.
 
     Names and codes match in any case (``"de_lu"`` is ``"DE_LU"``). A
-    16-character EIC code that is not in :data:`AREAS` is accepted as is, with
-    UTC as its time zone.
+    16-character EIC code that is not in :data:`AREAS` is accepted too, in upper
+    case and with UTC as its time zone.
 
     Args:
         area (str): A zone name from :data:`AREAS` or an EIC code.
@@ -87,13 +87,14 @@ def lookup(area: str) -> Area:
     Raises:
         KeyError: If ``area`` is neither a known name nor an EIC code.
     """
-    if area.upper() in AREAS:
-        return AREAS[area.upper()]
+    code = area.upper()
+    if code in AREAS:
+        return AREAS[code]
     for item in AREAS.values():
-        if item.code == area.upper():
+        if item.code == code:
             return item
-    if len(area) == EIC_LENGTH:  # an EIC code we do not list; accept it as is
-        return Area(area, "UTC", area)
+    if len(code) == EIC_LENGTH:  # an EIC code we do not list; accept it
+        return Area(code, "UTC", code)
     known = ", ".join(sorted(AREAS))
     msg = f"Unknown area {area!r}. Known names: {known}"
     raise KeyError(msg)
