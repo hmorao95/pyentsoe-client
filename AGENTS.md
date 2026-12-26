@@ -219,9 +219,8 @@ versions in `uv.lock` if it moved them past those.
      **`uv.lock`** (`uv lock`);
   3. commit, push, wait for CI;
   4. `git tag -a vX.Y.Z` and `gh release create vX.Y.Z`.
-- Releases are **GitHub releases only**: a published release does **not**
-  publish to PyPI. The package is not on PyPI.
-  `.github/workflows/publish.yml` (uv build + `uv publish` via PyPI Trusted
-  Publishing, no token) runs only by hand (`workflow_dispatch`); run it on the
-  release tag so it re-checks that the tag, `pyproject`, `CITATION` and `__version__`
-  versions agree, after setting up the `pypi` environment and a trusted publisher.
+- Publishing a GitHub release uploads the package to
+  [PyPI](https://pypi.org/project/pyentsoe-client/), where a version cannot be
+  replaced. `.github/workflows/publish.yml` does it (uv build + `uv publish` via PyPI
+  Trusted Publishing, no token), after checking that the tag, `pyproject`, `CITATION`
+  and `__version__` versions agree. It has no manual trigger.
