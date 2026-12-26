@@ -14,7 +14,11 @@ import sys  # For the standard streams
 from pathlib import Path  # For the output and log file paths
 
 import pandas as pd  # For the price series and frames shown
-from wrapkit.cli import resolve_out, run  # For bare output names and running the CLI
+from wrapkit.cli import (
+    resolve_out,  # For bare output names
+    run,  # For running the CLI
+    set_parse_fns,  # For keeping zones and dates as typed
+)
 from wrapkit.log import (
     LOG_LEVELS,  # For the accepted log level names
     PlainFormatter,  # For the colourless log file formatter
@@ -280,6 +284,27 @@ class _Cli:
             target, area, str(start), str(end), tz=tz, tidy=tidy
         )
         return f"Wrote {len(changed):,} new/revised rows -> {target}"
+
+
+def _as_typed(text: str) -> str:
+    """
+    This function keeps a command-line value as text.
+
+    Fire reads ``2024.10`` as the number 2024.1, so October would become
+    January. Quotes around the value, which the Windows command prompt passes
+    on, are dropped, as Fire does.
+
+    Args:
+        text (str): The value as typed.
+
+    Returns:
+        str: The same text, without quotes around it.
+    """
+    return text.strip("'\"")
+
+
+# Fire keeps parse functions on the methods, so they also hold when a test calls Fire.
+set_parse_fns(_Cli, dict.fromkeys(("area", "start", "end"), _as_typed))
 
 
 def main() -> None:

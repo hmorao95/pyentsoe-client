@@ -83,6 +83,41 @@ def test_cli_year_range_is_the_whole_year(
     assert fake_api[0]["periodEnd"] == "202401010000"
 
 
+@pytest.mark.parametrize(
+    ("label", "bounds"),
+    [
+        ("2024.10", ("202410010000", "202411010000")),
+        ("2024.1", ("202401010000", "202402010000")),
+        ("2024.06", ("202406010000", "202407010000")),
+        ("202410", ("202410010000", "202411010000")),
+        ("2024-10", ("202410010000", "202411010000")),
+        ("2024-Q4", ("202410010000", "202501010000")),
+        ("2024", ("202401010000", "202501010000")),
+        ("'2024.10'", ("202410010000", "202411010000")),
+    ],
+)
+@pytest.mark.parametrize(
+    "command",
+    [
+        ["day-ahead-prices", "PT"],
+        ["day-ahead-prices-spliced"],
+        ["to-parquet", "p.parquet", "PT"],
+        ["update-csv", "p.csv", "PT"],
+    ],
+    ids=["prices", "spliced", "parquet", "csv"],
+)
+def test_dates_on_the_command_line_are_read_as_typed(
+    cli_facade: cli._Cli,
+    fake_api: list[dict[str, str]],
+    command: list[str],
+    label: str,
+    bounds: tuple[str, str],
+) -> None:
+    """This function checks that ``2024.10`` is October: Fire would make it the number 2024.1, January."""
+    fire.Fire(cli_facade, command=[*command, label, "--end", label])
+    assert (fake_api[0]["periodStart"], fake_api[-1]["periodEnd"]) == bounds
+
+
 def test_main_turns_errors_into_exit_code(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

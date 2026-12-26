@@ -30,6 +30,9 @@ and this project adheres to [Semantic Versioning](https://semver.org).
   `EntsoeError` with the service's words, in which the token is masked. In a download
   of several years a warning in the log names the year that failed; nothing is
   returned or written, and the years fetched before it are not kept.
+- On the command line the month `2024.10` was read as the number 2024.1 and gave
+  January. Dates and zones are now taken as typed. `2024.1` is January, and
+  `2024-10`, `202410` and `2024` mean what they did.
 
 ## [0.4.0] - 2026-12-24
 
