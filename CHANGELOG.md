@@ -12,15 +12,20 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 - Prices of an intraday auction could be returned and stored as day-ahead prices.
   For some zones the answer lists the intraday auctions beside the day-ahead one,
   and the client did not look at the contract type of each series. It now returns
-  a series only if it is a day-ahead one (`A01`) or names no contract type. A day
-  with intraday prices only is missing, and a `UserWarning` names it.
+  a series only if it is a day-ahead one (`A01`) or names no contract type. ENTSO-E's
+  API documentation names two types for this document: `A01` for day-ahead and `A07`
+  for intraday. A day with intraday prices only is missing, and a `UserWarning` names
+  it.
   Every version up to 0.4.0 has this fault, but ordinary days came out right: in
   the answers looked at (Spain on 1 June and on 26 and 27 November 2026, the Czech
   Republic on 2 December 2026) the day-ahead series comes first and has the same
   quarter-hour steps. It takes a day without its day-ahead series, another order,
   or hourly day-ahead prices beside quarter-hour intraday ones to get a wrong
-  price. None of these was seen in an answer for these zones. See "Stored files"
-  below.
+  price. None of these was seen in an answer for these zones.
+  A file that an earlier version filled in that last case has intraday prices at a
+  quarter past, half past and a quarter to the hour. An update would correct the price
+  on the hour and keep those three, so `update_csv` and `new_observations` refuse the
+  file with a `ValueError`. See "Stored files" below.
 - A refusal or an outage of the service could pass for "no data". The reason code of
   an empty answer, 999, also came with "The number of instances (365) exceeds the
   allowed maximum (100)" in November 2025 and with "The combination of
@@ -50,7 +55,8 @@ and this project adheres to [Semantic Versioning](https://semver.org).
   table = pd.read_csv("prices.csv", dtype=str, keep_default_na=False)
   table["area"] = table["area"].str.upper()
   table = table.drop_duplicates(["date", "area"], keep="last")
-  table.sort_values(["area", "date"]).to_csv("prices.csv", index=False)
+  table = table.sort_values(["area", "date"])
+  table.to_csv("prices.csv", index=False, lineterminator="\n")
   ```
 
   Where both spellings had a row, fetch that range again with `update_csv`: it
@@ -88,18 +94,33 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ### Stored files
 
-- **Spain (`ES`), and the Czech Republic by its code `10YCZ-CEPS-----N`.** These are
-  the zones for which intraday auctions were seen in the answers. For days before
-  1 October 2025, when their day-ahead prices were hourly, a price at a quarter past,
-  half past or a quarter to the hour is an intraday price. From that day on both
-  auctions have quarter-hour prices and nothing in the file tells them apart. To be
-  sure, fetch such a file again under a new name and compare. Do not update the old
-  one: `update_csv` overwrites prices but never removes the extra quarter hours.
-  It is likely, but not proven, that Spanish files are touched in the last three
-  weeks or so before 1 October 2025.
+- **Spain (`ES`), and the Czech Republic by its code `10YCZ-CEPS-----N`.** Check these
+  first, because intraday auctions were seen in their answers. Not every zone was
+  looked at; answers for Austria, France and Germany-Luxembourg (May 2025) and for the
+  Netherlands (2020 to 2024) list none. No file with a wrong price is known. It is
+  likely, but not proven, that Spanish files are touched in the last three weeks or so
+  before 1 October 2025.
+  Before that day the day-ahead prices of both zones were hourly, so a price at a
+  quarter past, half past or a quarter to the hour is an intraday price. This prints
+  such rows (in a tidy file the column is `date`):
+
+  ```python
+  import pandas as pd
+
+  table = pd.read_csv("es.csv")
+  times = pd.to_datetime(table["time"], utc=True)
+  print(table[(times < "2025-09-30T22:00Z") & (times.dt.minute != 0)])
+  ```
+
+  If it prints any, delete the file and fetch the whole range again. From
+  1 October 2025 on both auctions have quarter-hour prices and nothing in the file
+  tells them apart. To be sure, fetch the range under a new name and compare. An update
+  overwrites the prices of the days that have day-ahead ones. It keeps those of a day
+  for which the `UserWarning` says that there are none.
 - **Files that cover several years**, of any zone: a whole calendar year (UTC)
   missing between two others is the sign of a refusal that was taken for "no data".
-  `update_csv` over that year fills it.
+  `update_csv` over that year fills it. The refusals on record are older than the
+  first version of this package, so such a file is unlikely.
 
 ## [0.4.0] - 2026-12-24
 

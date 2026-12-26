@@ -322,6 +322,42 @@ def _check_area_case(stored: pd.DataFrame, fresh: pd.DataFrame) -> None:
             raise ValueError(msg)
 
 
+def _check_quarter_hours(stored: pd.DataFrame, fresh: pd.DataFrame) -> None:
+    """
+    This function refuses an extract with quarter-hour prices in hours whose fetched price is hourly.
+
+    Up to version 0.4.0 prices of an intraday auction could be stored as
+    day-ahead prices. An update would replace the one on the hour and keep the
+    others. Times after the last fetched one are left alone: a range that ends
+    at 10:15 has the price of 10:00 and not that of 10:15.
+
+    Args:
+        stored (pd.DataFrame): The prior extract, or its time and ``area`` columns.
+        fresh (pd.DataFrame): The freshly fetched frame.
+
+    Raises:
+        ValueError: If a stored time lies between two fetched hourly prices.
+    """
+    column = "date" if "date" in fresh else "time"
+    if column not in stored or column not in fresh:
+        return
+    if "area" in stored and "area" in fresh:
+        stored = stored[stored["area"].isin(fresh["area"])]
+    new = pd.DatetimeIndex(pd.to_datetime(fresh[column], utc=True))
+    old = pd.DatetimeIndex(
+        pd.to_datetime(stored[column], utc=True, format="ISO8601", errors="coerce")
+    )
+    extra = old[~old.isin(new) & old.floor("h").isin(new) & (old < new.max())]
+    if len(extra):
+        msg = (
+            "The existing extract has prices within hours whose day-ahead price is "
+            f"hourly, the first at {extra.min():%Y-%m-%d %H:%M} UTC. Version 0.4.0 and "
+            "earlier could store intraday prices there. Delete the file and fetch the "
+            "whole range again."
+        )
+        raise ValueError(msg)
+
+
 def new_rows(
     existing: pd.DataFrame | str | Path,
     fresh: pd.DataFrame,
@@ -341,6 +377,7 @@ def new_rows(
     """
     prior = read_existing(existing, fresh)
     _check_area_case(prior, fresh)
+    _check_quarter_hours(prior, fresh)
     new = select_new(fresh, prior, include_revisions=include_revisions)
     _log.info("%d new/revised rows versus the existing extract", len(new))
     return new
@@ -377,8 +414,10 @@ def update_csv_file(path: str | Path, fresh: pd.DataFrame) -> pd.DataFrame:
         # first run.
         path.write_bytes(b"")
     if path.exists() and path.stat().st_size:
-        zone = pd.read_csv(path, usecols=lambda name: name == "area", dtype=str)
-        _check_area_case(zone, fresh)
+        columns = {"area", "date", "time"}
+        stored = pd.read_csv(path, usecols=lambda name: name in columns, dtype=str)
+        _check_area_case(stored, fresh)
+        _check_quarter_hours(stored, fresh)
     keys = key_columns(fresh)
     dates = [k for k in keys if pd.api.types.is_datetime64_any_dtype(fresh[k])]
     order = [k for k in keys if k != "date"] + (["date"] if "date" in keys else [])

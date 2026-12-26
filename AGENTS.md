@@ -135,7 +135,9 @@ versions in `uv.lock` if it moved them past those.
   passes dates on as typed (`set_parse_fns`), or `2024.10` would be January.
 - **Day-ahead only**: series that name another contract type than `A01` are left
   out in `parse_price_table`. The request does not ask for `A01`: a day with
-  intraday prices only could then no longer be told from an empty one.
+  intraday prices only could then no longer be told from an empty one. Files that
+  0.4.0 and earlier filled with intraday quarter hours are refused
+  (`_check_quarter_hours`), as an update would correct one price in four.
 - **Secrets**: the token comes only from the `ENTSOE_API_TOKEN` environment
   variable or the `EntsoeClient` constructor. It travels as the
   `securityToken` query parameter (`key_params`), so it is never logged,
