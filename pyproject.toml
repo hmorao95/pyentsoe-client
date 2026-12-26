@@ -19,7 +19,7 @@ dependencies = [
     "pandas>=2.2",
     "pyarrow>=15.0",
     "requests>=2.34.2",
-    "wrapkit>=0.11.6,<0.12",
+    "wrapkit>=0.11.10,<0.12",
 ]
 
 [project.urls]
