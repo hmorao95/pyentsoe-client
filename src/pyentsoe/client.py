@@ -286,6 +286,10 @@ class EntsoeClient(BaseClient):
     error_class = EntsoeError
     key_env = TOKEN_ENV
     key_params = ("securityToken",)
+    missing_key_message = (
+        f"No ENTSO-E token. Pass token=... or set the {TOKEN_ENV} environment "
+        "variable (ask transparency@entsoe.eu for Restful API access)."
+    )
     # The answers are XML, read as bytes; their encoding is left alone.
     response_encoding = None
     # A caller's session keeps its own User-Agent; the session the client
@@ -448,15 +452,14 @@ class EntsoeClient(BaseClient):
             bytes: The response body.
 
         Raises:
-            EntsoeAuthError: If no token is set, or on HTTP 401.
+            EntsoeAuthError: If no token is set, or on HTTP 401. A client that
+                replays a wrapkit snapshot sends nothing and needs no token.
         """
-        if not self._api_key:
-            msg = (
-                f"No ENTSO-E token. Pass token=... or set the {TOKEN_ENV} environment "
-                "variable (ask transparency@entsoe.eu for Restful API access)."
-            )
-            raise EntsoeAuthError(msg)
-        query = {"securityToken": self._api_key, **params}
+        try:
+            token = self._require_key()
+        except EntsoeError as exc:
+            raise EntsoeAuthError(str(exc)) from None
+        query = {"securityToken": token, **params}
         resp = self._send("GET", self.base_url, params=query)
         return resp.content
 

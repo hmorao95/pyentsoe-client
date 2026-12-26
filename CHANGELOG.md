@@ -64,6 +64,8 @@ and this project adheres to [Semantic Versioning](https://semver.org).
   and the system. wrapkit, which writes it, does this up to version 0.11.9. The data
   in the file are right, and `icacls FILE /reset` gives it the rights of its folder
   until the next update.
+- A wrapkit snapshot recorded with a token can be replayed without one. The client
+  asked for a token first, although a replay sends nothing.
 - `start=2025`, a number, was read as 1 January 1970. A whole number now means what
   its text means. A decimal number raises `ValueError`, since 2024.10 is the same
   number as 2024.1.

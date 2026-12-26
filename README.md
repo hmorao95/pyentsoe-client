@@ -51,7 +51,9 @@ You need a free personal token. Register on the Transparency Platform, then
 email `transparency@entsoe.eu` with the subject "Restful API access". The client
 reads the token from the `ENTSOE_API_TOKEN` environment variable or a
 constructor argument. The API carries the token as a query parameter, so the
-client removes it from every error message. It is never written to disk.
+client removes it from every error message. It is never written to disk. A client
+that replays a wrapkit snapshot (`WRAPKIT_SNAPSHOT=replay`) sends nothing and needs no
+token.
 
 ## Installation
 

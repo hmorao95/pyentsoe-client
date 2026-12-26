@@ -67,9 +67,13 @@ def test_year_chunks_split_at_utc_new_year() -> None:
 
 # -- client with a fake network ----------------------------------------------
 def test_missing_token_raises(monkeypatch: pytest.MonkeyPatch) -> None:
-    """This function checks that without a token, a request fails before touching the network."""
+    """This function checks that without a token, a request fails before touching the network, with a hint."""
     monkeypatch.delenv("ENTSOE_API_TOKEN", raising=False)
-    with pytest.raises(EntsoeAuthError):
+    message = (
+        "No ENTSO-E token. Pass token=... or set the ENTSOE_API_TOKEN environment "
+        "variable (ask transparency@entsoe.eu for Restful API access)."
+    )
+    with pytest.raises(EntsoeAuthError, match=f"^{re.escape(message)}$"):
         EntsoeClient().day_ahead_prices("FR", "2020-01-01", "2020-01-02")
 
 
@@ -149,6 +153,34 @@ def test_refused_year_stops_the_download(
     warned = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
     message = "PT: chunk 2 of 3 (2023-01-01 to 2024-01-01) failed; the years fetched before it are not kept"
     assert warned == [message, message]
+
+
+def test_snapshot_replays_without_a_token(
+    api: responses.RequestsMock, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """This function checks that a snapshot recorded with a token needs none to be read, and does not hold it."""
+    token = "made up+token/0123456789=="  # ruff: ignore[hardcoded-password-string] - made up
+    args = ("PT", "2020-01-01", "2020-01-02")
+    serve(api, lambda _query: (200, day_document(pd.Timestamp(args[1], tz="UTC"))))
+    folder = tmp_path / "snapshot"
+    monkeypatch.setenv("WRAPKIT_SNAPSHOT_DIR", str(folder))
+    monkeypatch.setenv("WRAPKIT_SNAPSHOT", "record")
+    recorded = EntsoeClient(token).day_ahead_prices(*args)
+    assert len(api.calls) == 1
+
+    monkeypatch.setenv("WRAPKIT_SNAPSHOT", "replay")
+    monkeypatch.delenv("ENTSOE_API_TOKEN", raising=False)
+    assert EntsoeClient().day_ahead_prices(*args).equals(recorded)
+    assert EntsoeClient(token).day_ahead_prices(*args).equals(recorded)
+    assert len(api.calls) == 1
+    files = [path for path in folder.rglob("*") if path.is_file()]
+    assert files
+    for path in files:
+        stored = path.name.encode() + path.read_bytes()
+        for form in (token, token[:12], token[-12:]):
+            assert form.encode() not in stored
+            assert urllib.parse.quote(form, safe="").encode() not in stored
+            assert urllib.parse.quote_plus(form).encode() not in stored
 
 
 @pytest.mark.parametrize("status", [200, 400])
