@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+### Fixed
+
+- On Windows, a CSV that `update_csv` wrote could be opened only by the account that
+  wrote it, administrators and the system (with Python 3.12.4 or later). It now has
+  the access rights of its folder, like the files of `--out` and `to_parquet`. The
+  data in the files were right and do not change. A file written before gets these
+  rights at its next update that changes a price or adds one; `icacls FILE /reset`
+  gives them at once.
+- On Windows, `update_csv` never ended in a folder where files may be changed but not
+  created. It now raises `PermissionError` at once and leaves the file as it was.
+
+### Changed
+
+- wrapkit 0.11.10 or later is now required; the two corrections above come from it.
+
 ## [0.5.0] - 2026-12-26
 
 ### Security

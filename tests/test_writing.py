@@ -1,4 +1,4 @@
-"""This module tests how output files are written over earlier ones, by the CLI and by ``to_parquet``."""
+"""This module tests how output files are written over earlier ones, by the CLI and by the client's file methods."""
 
 from __future__ import annotations  # For postponed evaluation of annotations
 
@@ -32,6 +32,9 @@ def write_with(facade: cli._Cli, way: str, folder: Path) -> Path:
     if way == "to_parquet":
         path = folder / "pt.parquet"
         EntsoeClient(FAKE_TOKEN).to_parquet(path, "PT", *RANGE)
+    elif way == "update_csv":
+        path = folder / "pt.csv"
+        EntsoeClient(FAKE_TOKEN).update_csv(path, "PT", *RANGE)
     else:
         path = folder / way
         write_out(facade, path)
@@ -158,11 +161,15 @@ def test_existing_file_keeps_its_mode(
 
 
 @pytest.mark.skipif(os.name != "nt", reason="icacls is a Windows command")
-@ways
+@pytest.mark.parametrize("way", [*NAMES, "to_parquet", "update_csv"])
 def test_written_file_has_the_usual_access_rights(
     cli_facade: cli._Cli, fake_api: list[dict[str, str]], tmp_path: Path, way: str
 ) -> None:
-    """This function checks that other accounts may read the file as they may one written directly."""
+    """
+    This function checks that other accounts may read the file as they may one written directly.
+
+    ``update_csv`` leaves the writing to wrapkit, which does this from 0.11.10 on.
+    """
 
     def icacls(name: str, *change: str) -> list[bytes]:
         command = Path(os.environ["SYSTEMROOT"]) / "System32" / "icacls.exe"
