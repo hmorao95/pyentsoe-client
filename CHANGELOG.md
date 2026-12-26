@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-26
+
 ### Fixed
 
 - On Windows, a CSV that `update_csv` wrote could be opened only by the account that
@@ -500,7 +502,8 @@ The first release on PyPI (`pip install pyentsoe-client`).
   This applies to every method that takes `start`/`end`, including the spliced
   German series, the file writers and the CLI.
 
-[Unreleased]: https://github.com/hmorao95/pyentsoe-client/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/hmorao95/pyentsoe-client/compare/v0.5.1...HEAD
+[0.5.1]: https://github.com/hmorao95/pyentsoe-client/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/hmorao95/pyentsoe-client/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/hmorao95/pyentsoe-client/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/hmorao95/pyentsoe-client/compare/v0.2.4...v0.3.0

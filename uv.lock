@@ -1224,7 +1224,7 @@ wheels = [
 
 [[package]]
 name = "pyentsoe-client"
-version = "0.5.0"
+version = "0.5.1"
 source = { editable = "." }
 default-groups = ["dev", "typing"]
 dependencies = [
