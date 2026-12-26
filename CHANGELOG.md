@@ -33,6 +33,13 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 - On the command line the month `2024.10` was read as the number 2024.1 and gave
   January. Dates and zones are now taken as typed. `2024.1` is January, and
   `2024-10`, `202410` and `2024` mean what they did.
+- `start=2025`, a number, was read as 1 January 1970. A whole number now means what
+  its text means. A decimal number raises `ValueError`, since 2024.10 is the same
+  number as 2024.1.
+- `01/11/2026` was read as 11 January, while `25/12/2026` was read as 25 December.
+  A day whose figures can be read day first or month first now raises `ValueError`,
+  and so do figures without a year in four digits (`26-11-01`, `Nov 26`, `12:00`).
+  Days with one reading are accepted as before.
 
 ## [0.4.0] - 2026-12-24
 

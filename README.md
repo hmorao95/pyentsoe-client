@@ -121,7 +121,10 @@ timestamp `end` is exclusive: `("2024-01-01", "2024-02-01")` is all of January.
 An `end` given as a year, quarter or month covers that whole period, so
 `("2023", "2023")` is all of 2023, `("2024-01", "2024-03")` runs through
 2024-03-31 and `("2024", "2024-Q2")` through 2024-06-30. A `start` at that
-precision begins on the period's first day.
+precision begins on the period's first day. A whole number is read like its text:
+`2025` is the year. A day that can be read day first or month first
+(`"01/11/2026"`), one without a four-digit year and a decimal number raise
+`ValueError`.
 
 ```python
 y2023 = client.day_ahead_prices("PT", "2023", "2023")  # 2023-01-01 to 2023-12-31

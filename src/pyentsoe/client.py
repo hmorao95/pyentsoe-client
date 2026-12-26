@@ -14,9 +14,12 @@ Requests go through a :class:`requests.Session`, by way of wrapkit's
 from __future__ import annotations  # For postponed evaluation of annotations
 
 import dataclasses  # For copying the retry policy with new values
+import datetime as dt  # For recognising a date object
 import itertools  # For pairing the yearly chunk edges
 import math  # For an unbounded maximum wait
+import numbers  # For telling a year given as a number from a decimal one
 import os  # For the token in the environment
+import re  # For the pattern of a day in figures
 import urllib.parse  # For checking and splitting the base URL
 from typing import (
     TYPE_CHECKING,  # For imports needed only by the type checker
@@ -63,6 +66,7 @@ from pyentsoe.parse import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Callable  # For the type of the date readers
     from pathlib import Path  # For the output paths in annotations
 
     import polars as pl  # For the polars return types
@@ -129,6 +133,66 @@ SPLICED_AREA = "DE_SPLICED"
 _log = package_logger("pyentsoe")
 
 
+# A day in figures with the year last, such as 01/11/2026.
+_YEAR_LAST = re.compile(r"(\d{1,2})[/. -](\d{1,2})[/. -]\d{4}(?!\d)")
+_MONTHS = 12
+
+# pandas reads some text, such as "06.2024", as a day in the year 1.
+_FIRST_YEAR = 1900
+
+
+def _unclear(value: object) -> bool:
+    """
+    This function tells whether a date can be read as more than one.
+
+    Args:
+        value (object): A ``start`` or ``end`` that is not a date object.
+
+    Returns:
+        bool: ``True`` for a day whose figures could be day or month first
+        (``01/11/2026``, but not ``25/12/2026`` or ``05/05/2026``), for figures
+        without a year in four digits (``01/11/26``, ``12:00``), and for a
+        decimal number: 2024.10 is the number 2024.1.
+    """
+    if isinstance(value, numbers.Real) and not isinstance(value, numbers.Integral):
+        return True
+    text = str(value).strip()
+    if not (figures := _YEAR_LAST.match(text)):
+        return bool(re.search(r"\d", text)) and not re.search(r"\d{4}", text)
+    first, second = int(figures[1]), int(figures[2])
+    return first != second and max(first, second) <= _MONTHS
+
+
+def _instant(value: object, read: Callable[[str], pd.Timestamp]) -> pd.Timestamp:
+    """
+    This function returns a ``start`` or ``end`` argument as an instant in UTC.
+
+    Args:
+        value (object): A date object, or anything whose text is a date or a
+            period: the number 2025 is the year, as ``"2025"`` is.
+        read (Callable[[str], pd.Timestamp]): Reads the text of ``value``.
+
+    Returns:
+        pd.Timestamp: The instant, timezone-aware in UTC; naive input is read
+        as UTC.
+
+    Raises:
+        ValueError: If ``value`` is no date, or can be read as more than one.
+    """
+    stamp: pd.Timestamp | None = None
+    if isinstance(value, dt.date):  # a datetime or a Timestamp too
+        stamp = pd.Timestamp(value)
+    elif value is not None and not _unclear(value):
+        stamp = read(str(value))
+    if stamp is None or pd.isna(stamp) or stamp.year < _FIRST_YEAR:
+        msg = (
+            f"Cannot tell which date {value!r} is. Write a day as 2026-11-01, a month "
+            "as 2026-11, a quarter as 2026-Q4 and a year as 2026."
+        )
+        raise ValueError(msg)
+    return stamp.tz_localize("UTC") if stamp.tzinfo is None else stamp.tz_convert("UTC")
+
+
 def _utc(value: str | pd.Timestamp) -> pd.Timestamp:
     """
     This function returns a timestamp in UTC; naive input is read as UTC.
@@ -144,8 +208,7 @@ def _utc(value: str | pd.Timestamp) -> pd.Timestamp:
     Returns:
         pd.Timestamp: The same instant, timezone-aware in UTC.
     """
-    stamp = period_start(value) if isinstance(value, str) else pd.Timestamp(value)
-    return stamp.tz_localize("UTC") if stamp.tzinfo is None else stamp.tz_convert("UTC")
+    return _instant(value, period_start)
 
 
 def _end_utc(value: str | pd.Timestamp) -> pd.Timestamp:
@@ -164,7 +227,7 @@ def _end_utc(value: str | pd.Timestamp) -> pd.Timestamp:
     Returns:
         pd.Timestamp: The exclusive upper bound, timezone-aware in UTC.
     """
-    return _utc(period_end(value) if isinstance(value, str) else value)
+    return _instant(value, period_end)
 
 
 def _api_time(stamp: pd.Timestamp) -> str:

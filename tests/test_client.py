@@ -2,13 +2,18 @@
 
 from __future__ import annotations  # For postponed evaluation of annotations
 
+import datetime as dt  # For dates given as objects
 import logging  # For the captured log levels
 import re  # For matching the answer log lines
 import ssl  # For a certificate failure
 import traceback  # For what an uncaught error would print
 import urllib.parse  # For reading and encoding query strings
-from typing import TYPE_CHECKING  # For imports needed only by the type checker
+from typing import (
+    TYPE_CHECKING,  # For imports needed only by the type checker
+    Any,  # For dates of several types
+)
 
+import numpy as np  # For NumPy numbers and dates
 import pandas as pd  # For the chunk bounds and timestamps
 import pytest  # For fixtures, log capture and raises checks
 import requests  # For transport errors and request types
@@ -386,6 +391,77 @@ def test_unregistered_request_never_leaves(api: responses.RequestsMock) -> None:
 def test_end_bound(end: str | pd.Timestamp, bound: str) -> None:
     """This function checks that a period end runs to the start of the next period and instants are kept."""
     assert client_module._end_utc(end) == pd.Timestamp(bound, tz="UTC")
+
+
+@pytest.mark.parametrize(
+    "label", ["2025", 2025, np.int64(2025)], ids=["text", "number", "numpy"]
+)
+def test_year_as_a_number(
+    fake_api: list[dict[str, str]],
+    label: Any,  # ruff: ignore[any-type] - dates of several types
+) -> None:
+    """This function checks that the number 2025 is the year: pandas reads it as nanoseconds since 1970."""
+    EntsoeClient(FAKE_TOKEN).day_ahead_prices("FR", label, label)
+    assert [(c["periodStart"], c["periodEnd"]) for c in fake_api] == [
+        ("202501010000", "202601010000")
+    ]
+
+
+@pytest.mark.parametrize(
+    "label",
+    [
+        "01/11/2026",
+        "1.11.2026",
+        "01-11-2026 12:00",
+        "01/11/26",
+        "Nov 26",
+        "12:00",
+        "06.2024",
+        2024.1,
+        np.float64(2024.1),
+        pd.NaT,
+        None,
+    ],
+)
+def test_unclear_dates_are_refused(
+    fake_api: list[dict[str, str]],
+    label: Any,  # ruff: ignore[any-type] - dates of several types
+) -> None:
+    """This function checks that a date with two readings, or without a clear year, raises before any request."""
+    client = EntsoeClient(FAKE_TOKEN)
+    for start, end in ((label, "2027"), ("2020", label)):
+        with pytest.raises(ValueError, match="Cannot tell which date"):
+            client.day_ahead_prices("FR", start, end)
+    assert not fake_api
+
+
+@pytest.mark.parametrize(
+    "label",
+    [
+        "25/12/2026",
+        "12/25/2026",
+        "25.12.2026",
+        "2026/12/25",
+        "20261225",
+        20261225,
+        "25 Dec 2026",
+        dt.date(2026, 12, 25),
+        dt.datetime(2026, 12, 25, tzinfo=dt.UTC),
+        np.datetime64("2026-12-25"),
+    ],
+)
+def test_dates_with_one_reading_are_accepted(
+    label: Any,  # ruff: ignore[any-type] - dates of several types
+) -> None:
+    """This function checks that a day whose figures allow one date only is read as that day, also as an end."""
+    day = pd.Timestamp("2026-12-25", tz="UTC")
+    assert client_module._utc(label) == day
+    assert client_module._end_utc(label) == day
+
+
+def test_day_with_the_same_figures_is_clear() -> None:
+    """This function checks that ``05/05/2026`` is accepted, as both readings are the same day."""
+    assert client_module._utc("05/05/2026") == pd.Timestamp("2026-05-05", tz="UTC")
 
 
 @pytest.mark.parametrize("start", ["202406", "2024-06"])
